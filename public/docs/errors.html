@@ -34,11 +34,11 @@
         <thead><tr><th>HTTP</th><th>error</th><th>常见原因</th></tr></thead>
         <tbody>
           <tr><td>400</td><td><code>invalid_request</code></td><td>缺参数、PKCE 不是 S256、<code>code_verifier</code> 格式不对</td></tr>
-          <tr><td>400</td><td><code>invalid_grant</code></td><td>授权码过期 / 用过 / redirect_uri 不一致 / verifier 对不上 / refresh 已轮换</td></tr>
+          <tr><td>400</td><td><code>invalid_grant</code></td><td>授权码过期 / 用过（重复使用会撤销它签发的令牌） / redirect_uri 不一致 / verifier 对不上；refresh token 过期、已轮换（重放会让整条令牌家族作废）、属于别的应用；账号被封禁</td></tr>
           <tr><td>400</td><td><code>unsupported_grant_type</code></td><td>只支持 <code>authorization_code</code> 和 <code>refresh_token</code></td></tr>
-          <tr><td>400</td><td><code>invalid_scope</code></td><td>请求了应用未登记的 scope</td></tr>
-          <tr><td>401</td><td><code>invalid_client</code></td><td>client_id 不存在、应用停用、机密客户端 secret 错误</td></tr>
-          <tr><td>401</td><td><code>invalid_token</code></td><td>userinfo 的 access token 过期、撤销或账号被封禁</td></tr>
+          <tr><td>400</td><td><code>invalid_scope</code></td><td>请求了应用未登记 / 不存在的 scope；刷新时想扩大 scope</td></tr>
+          <tr><td>401</td><td><code>invalid_client</code></td><td>client_id 不存在、应用停用、机密客户端 secret 错误；<code>/oauth/revoke</code>、<code>/oauth/introspect</code> 应用认证失败也是它</td></tr>
+          <tr><td>401</td><td><code>invalid_token</code></td><td>userinfo 的 access token 过期、撤销、应用被停用或账号被封禁</td></tr>
           <tr><td>429</td><td><code>slow_down</code></td><td>令牌端点限流，退避后重试</td></tr>
         </tbody>
       </table>
@@ -71,12 +71,33 @@
         </tbody>
       </table>
 
+      <h3 id="authorize-errors">授权端点带回 redirect_uri 的错误</h3>
+      <p><code>/oauth/authorize</code> 在 <code>redirect_uri</code> 校验通过后，错误以 <code>?error=…&amp;state=…&amp;iss=…</code> 回到你的回调：<code>invalid_request</code>（缺 PKCE、<code>state</code> 超过 1024 字符）、<code>invalid_scope</code>、<code>unsupported_response_type</code>、<code>access_denied</code>（玩家取消）、<code>login_required</code> / <code>consent_required</code>（<code>prompt=none</code> 时）。<code>client_id</code> 或 <code>redirect_uri</code> 不对时只显示错误页，不会跳转。同意页的 CSRF 令牌缺失或过期显示「授权页已过期」，让玩家重新发起授权即可。</p>
+
+      <h2 id="relay-errors">SpacePay 回调中继错误</h2>
+      <p>SpacePay 把 Webhook 发到 <code>/oauth/spacepay/webhook/&lt;client_id&gt;</code> 时，平台的返回值会出现在 SpacePay 商户后台的投递记录里。按 SpacePay 的规则，非 2xx 都算失败并会重投，所以下面这些 4xx 要靠改配置或数据来消除，不是等重试能好的：</p>
+      <table class="doc-table">
+        <thead><tr><th>HTTP</th><th>error</th><th>原因与处理</th></tr></thead>
+        <tbody>
+          <tr><td>404</td><td><code>unknown_app</code></td><td>client_id 不存在、应用停用，或没有登记 SpacePay 签名密钥（<code>create-app.mjs webhook … --spacepay-secret</code>）</td></tr>
+          <tr><td>400</td><td><code>bad_signature</code></td><td>密钥与 SpacePay 后台不一致，或时间戳超过 5 分钟（服务器时钟偏差）</td></tr>
+          <tr><td>400</td><td><code>bad_json</code> / <code>bad_event</code> / <code>bad_amount</code></td><td>请求体不是合法事件：缺 <code>id</code>、<code>type</code>、<code>data.id</code>，或 <code>amount_cents</code> 不是非负整数</td></tr>
+          <tr><td>400</td><td><code>client_mismatch</code></td><td><code>metadata.gs_client_id</code> 与回调地址里的应用不一致，防止串应用</td></tr>
+          <tr><td>409</td><td><code>amount_mismatch</code></td><td>同一支付单后续事件的金额与第一次不同，已拒绝并不会转发</td></tr>
+          <tr><td>429</td><td><code>rate_limited</code></td><td>每 IP 每分钟 300 次</td></tr>
+          <tr><td>200</td><td><code>duplicate: true</code></td><td>这个投递 id 已经处理过，正常现象</td></tr>
+        </tbody>
+      </table>
+      <p>平台转发到你的 <code>webhook_url</code> 时，非 2xx 或 10 秒无响应都算失败，按 1 分钟、5 分钟、30 分钟、2 小时、6 小时重试，共 6 次后放弃（保留 30 天便于排查）。查单接口 <code>GET /oauth/payments/&lt;reference&gt;</code> 的错误：<code>401 invalid_client</code>、<code>403 confidential_client_required</code>（公共客户端不能查单）、<code>404 not_found</code>。</p>
+
       <h2 id="limits">限流</h2>
       <table class="doc-table">
         <thead><tr><th>接口</th><th>限额</th></tr></thead>
         <tbody>
-          <tr><td><code>/oauth/token</code>、<code>/oauth/revoke</code></td><td>每 IP 15 分钟 120 次</td></tr>
-          <tr><td><code>/oauth/authorize</code></td><td>跟随站点页面限流；正常玩家不会碰到</td></tr>
+          <tr><td><code>/oauth/token</code>、<code>/oauth/revoke</code>、<code>/oauth/introspect</code></td><td>每 IP 15 分钟 120 次</td></tr>
+          <tr><td><code>/oauth/authorize</code></td><td>每 IP 每分钟 60 次；正常玩家不会碰到</td></tr>
+          <tr><td><code>/oauth/spacepay/webhook/*</code></td><td>每 IP 每分钟 300 次</td></tr>
+          <tr><td><code>/oauth/payments/*</code>、<code>/oauth/pay/return</code></td><td>每 IP 每分钟 120 次</td></tr>
           <tr><td>SpacePay <code>/api/v1/*</code></td><td>每个 API Key 每分钟 120 次（部署方可调）</td></tr>
         </tbody>
       </table>
@@ -89,7 +110,9 @@
         <li><b>回调收不到</b>：地址必须是公网 HTTPS，且 10 秒内返回 2xx；看商户后台的投递记录。</li>
         <li><b>验签总失败</b>：九成是用了 JSON 重新序列化后的字符串，改为原始请求体字节。</li>
         <li><b>玩家说付了但没到账</b>：先按 <code>reference</code> 查支付单状态，再查 Webhook 投递记录，最后核对 <code>metadata.gs_user_id</code>。</li>
-        <li><b>重复发货</b>：没有按 <code>X-SpacePay-Delivery</code> 或订单状态做幂等。</li>
+        <li><b>重复发货</b>：没有按 <code>X-SpacePay-Delivery</code> 或订单状态做幂等。用中继时去重键是转发事件的 <code>id</code>（<code>gsevt_…</code>）或 <code>X-GS-Delivery</code>。</li>
+        <li><b>刷新令牌后玩家被踢下线</b>：同一个 refresh token 被并发使用或旧令牌被还原，平台判定泄露并撤销了整条令牌家族；改成串行刷新，只保存最新的一对。</li>
+        <li><b>中继收不到转发</b>：先确认应用登记了 <code>webhook_url</code>（HTTPS，不会跟随重定向），再看自己服务器是否 10 秒内返回 2xx；用 <code>X-GS-Signature</code> 和 <code>gs_whsec_…</code> 验签，不是 SpacePay 的 <code>whsec_…</code>。</li>
       </ul>
     </article>
   </main>
