@@ -45,7 +45,20 @@ GoutouStdio 小组官方网站，部署在 FadeHost，域名 [goutoustdio.top](h
 - **充值**：不在本站收款，直接用 SpacePay 商户 API（`pay.goutoustdio.top`），文档里讲清楚了商品配置、幂等、二维码付款页和 Webhook 验签。
 - **示例**：`examples/game/` 是一个零依赖 Node 小游戏，登录 + 客户端商品配置 + 扫码付款页 + 回调发货，`node examples/game/server.mjs` 直接跑。
 
+- **安全加固**（参照 RFC 9700）：refresh token 绑定应用、被重放时整条令牌家族作废；授权码重放会撤销它签发的令牌；同意页带会话绑定的 CSRF 令牌；授权响应带 `iss`（RFC 9207）；支持 `prompt=none`；新增令牌自省 `/oauth/introspect`（RFC 7662）。玩家可在「账号 → 已授权应用」查看并撤销授权。
+- **SpacePay 回调中继**：SpacePay 的 Webhook 可以直接填 `/oauth/spacepay/webhook/<client_id>`。平台用应用登记的 `whsec_…` 验签（5 分钟时间窗）、按投递 id 去重、支付单状态只进不退、金额防篡改，再用平台密钥签名转发到应用的 `webhook_url`（outbox 持久化，失败按 1m/5m/30m/2h/6h 重试）。另有机密客户端查单 `GET /oauth/payments/:reference` 和付款结果页 `/oauth/pay/return`。代码在 `server/payments.js`，配置用 `node scripts/create-app.mjs webhook <client_id> --spacepay-secret … --webhook-url …`。
+
 文档页：`/docs`、`/docs/oauth`、`/docs/tokens`、`/docs/recharge`、`/docs/webhooks`、`/docs/errors`、`/docs/example`。测试：`npm test`（OAuth 全流程 + 文档路由）。
+
+## 智考中心（/exam）
+
+员工内部考试：4 位考号、成绩报告与诊断、扫描答卷 + AI 阅卷、错题本、考务后台。
+
+- **考试类型**：实习考 / 周考 / 月考 / 季度考 / 转正考 / 专项考 / 模拟考 / 其他（`server/exam-types.js`）。周考按 ISO 周、月考按自然月、季度考按季度自动归期（`exams.period`），同类型同周期重复会提醒。
+- **按类型看成绩**：报告页顶部是“我的分类型表现”（最近得分率、均值、最佳、较上次涨跌），类型筛选 chip，“近 N 次周考/月考”对比；模拟考不计入个人平均与趋势。错题本也能按类型筛。
+- **考务**：考试列表按类型筛选 + 搜索；“复制为下一期”沿用科目与题目、日期顺延一个周期、标题按周期生成、存为草稿；“成绩变更记录”审计每次改分（手动 / 批量 / AI / 扫描）与删除。
+- **健壮性**：日期必须是真实的 `YYYY-MM-DD`；类型 / 状态白名单校验；同场考试科目与题号不能重复；编辑带 `version` 乐观锁，被别人改过返回 409；调低满分时已录成绩自动夹住；非法 ID 返回 404 而不是 500；上传落库失败会清理孤儿文件。
+- **界面**：参照 Linear / Vercel 工作台与 GitHub Primer 重做：顶部身份横幅 + 三个关键指标、带图标的分组导航、类型色条与徽章、溢出菜单收纳次要操作、数字统一无衬线等宽数字，浅色 / 深色 / 手机宽度都适配。
 
 ## 游戏：GS 仓库枪战（/game）
 
@@ -57,7 +70,9 @@ GoutouStdio 小组官方网站，部署在 FadeHost，域名 [goutoustdio.top](h
 - **低配**：低多边形 + 程序化材质（混凝土 / 木箱 / 金属），日光阴影一次烘焙，自适应渲染分辨率，不依赖外部模型和音频资源。
 - **代码**：页面与客户端在 `public/game/`，规则/地图/移动共用 `public/game/js/shared.js`（服务器也 import 同一份），服务端在 `server/game/`，WebSocket 路径 `/ws/game`，入口在 `server/index.js` 的 `attachGameServer`。
 - **依赖**：新增 `ws`。部署需要宿主支持 WebSocket 升级；FadeHost / Cloudflare 反代下可用，免费实例休眠导致断开时客户端会自动重连。
-- **测试**：`test/game.test.js` 覆盖 HTTP 入口、房间/匹配、快照、移动、开镜/狙击与掉线机器人接管。
+- **账号与金币**：大厅显示 GoutouStdio 账号卡片；WebSocket 握手读同源登录 cookie 认人，登录玩家用账号昵称（不能冒充他人），带 ✓ 与称号。金币只能靠玩：对战参与 +10、每杀 +4、胜利 +30，练习赛约 1/5，对局有效时长不足 45 秒不发，自己打自己不发，每天对局最多 800；每日签到 +50 起、连签递增。不能充值（本站不涉及商业活动）。
+- **商店**：只卖外观不卖数值——武器涂装（自己可见）、作战服（对手看到）、准星颜色、称号。目录在 `public/game/js/cosmetics.js`（两端共用），经济逻辑在 `server/game/economy.js`：每次加减币都在事务里写流水，对局奖励带幂等键，余额有 `CHECK >= 0` 兜底。接口在 `/api/game/*`（目录、我的钱包、签到、购买、装备、流水、胜场榜）。
+- **测试**：`test/game.test.js` 覆盖 HTTP 入口、房间/匹配、快照、移动、开镜/狙击与掉线机器人接管；`test/game-economy.test.js` 覆盖签到、购买、装备、结算规则、幂等与每日上限、WebSocket 账号识别。
 
 ## 大文件说明
 

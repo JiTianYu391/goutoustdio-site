@@ -2,6 +2,7 @@
 import { Router } from "express";
 import { db } from "../db.js";
 import * as A from "../auth.js";
+import { listAuthorizedApps, revokeAuthorizedApp } from "../oauth.js";
 import {
   str, MAIL_RE, PAGE_RE, TOPICS, authLimit, need, needSudo, getUser, pubUser, publicUser,
   syncAdmin, sendVerify, securityNotice, unsubSig,
@@ -57,6 +58,14 @@ const subsOf = (uid) => {
   const on = new Set(db.prepare("SELECT topic FROM subscriptions WHERE user_id=?").all(uid).map((r) => r.topic));
   return Object.entries(TOPICS).map(([topic, label]) => ({ topic, label, on: on.has(topic) }));
 };
+// 已授权的第三方应用（开放平台 OAuth），附最近的支付记录；撤销后该应用持有的令牌立即失效
+r.get("/apps", need, (req, res) => res.json({ apps: listAuthorizedApps(req.user.id) }));
+r.delete("/apps/:clientId", need, (req, res) => {
+  const ok = revokeAuthorizedApp(req.user.id, String(req.params.clientId).slice(0, 64));
+  if (!ok) return res.status(404).json({ error: "没有找到这个授权" });
+  res.json({ ok: true });
+});
+
 r.get("/subscriptions", need, (req, res) => res.json({ topics: subsOf(req.user.id) }));
 r.put("/subscriptions/:topic", need, (req, res) => {
   const t = req.params.topic;

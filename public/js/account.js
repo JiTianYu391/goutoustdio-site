@@ -241,6 +241,38 @@
     GS.api("POST", "/api/sessions/revoke-others").then(function () { GS.toast("其他设备已全部退出"); loadSessions(); }).catch(fail);
   });
 
+  /* ---------- 已授权应用（开放平台 OAuth）+ 最近付款 ---------- */
+  var PAY_STATUS = { SUCCEEDED: ["已支付", "success"], PARTIALLY_REFUNDED: ["部分退款", "attention"], REFUNDED: ["已退款", "danger"],
+    CREATED: ["待支付", null], FAILED: ["失败", "danger"], EXPIRED: ["已过期", null], CANCELED: ["已取消", null] };
+  function loadApps() {
+    GS.api("GET", "/api/apps").then(function (d) {
+      var box = $("#apps"); box.textContent = "";
+      if (!d.apps.length) {
+        box.append(el("div", { class: "box-row" }, el("div", { class: "grow meta", text: "还没有授权过任何第三方应用。" })));
+        return;
+      }
+      d.apps.forEach(function (a) {
+        var pays = a.payments.length ? el("div", { class: "meta", style: "margin-top:.35rem;display:grid;gap:.15rem" }, a.payments.map(function (p) {
+          var st = PAY_STATUS[p.status] || [p.status, null];
+          return el("div", null, label(st[0], st[1]), " $" + p.amount + " · " + (p.description || p.reference) + " · " + GS.date(p.updatedAt));
+        })) : null;
+        box.append(el("div", { class: "box-row" }, icon("key"),
+          el("div", { class: "grow" },
+            el("div", { class: "title" }, a.homepage ? el("a", { href: a.homepage, rel: "noopener", target: "_blank", text: a.name }) : a.name, " ", a.disabled ? label("已停用", "danger") : null),
+            el("div", { class: "meta", text: a.scopes.map(function (s) { return s.text; }).join("；") }),
+            el("div", { class: "meta", text: "授权于 " + GS.date(a.authorizedAt) + (a.lastUsedAt ? " · 最近使用 " + GS.ago(a.lastUsedAt) : "") }),
+            pays),
+          el("button", { class: "btn btn-sm btn-danger", type: "button", text: "撤销授权", onclick: function () {
+            GS.dialog({ title: "撤销「" + a.name + "」的授权", danger: true, confirm: "撤销", text: "该应用会立即失去对你账号的访问，下次使用需要重新授权。" })
+              .then(function (ok) {
+                if (ok) return GS.api("DELETE", "/api/apps/" + encodeURIComponent(a.clientId)).then(function () { GS.toast("已撤销授权"); loadApps(); });
+              }).catch(fail);
+          } })));
+      });
+    }).catch(fail);
+  }
+  loaders.apps = loadApps;
+
   /* ---------- 邮件订阅 ---------- */
   var DESC = { pyspos: "PySpOS 发布新版本或 OTA 更新包时通知我。", spaceos: "SpaceOS 发布新镜像时通知我。",
     announce: "GoutouStdio 的重要公告，很少发送。", replies: "有人回复我的评论时通知我。" };

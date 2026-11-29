@@ -11,7 +11,7 @@
   <title>GS 仓库枪战 · GoutouStdio</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23d97757'/%3E%3Ctext x='32' y='44' font-size='34' font-weight='700' text-anchor='middle' fill='%23faf9f5' font-family='Georgia,serif'%3EG%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/css/tokens.css?v=87f53e71">
-  <link rel="stylesheet" href="/game/game.css?v=5">
+  <link rel="stylesheet" href="/game/game.css?v=6">
 </head>
 <body class="theme-dark game-page">
   <div id="app">
@@ -57,6 +57,9 @@
           </div>
 
           <div class="menu-panel">
+            <div id="account-card" class="account-card" aria-live="polite">
+              <span class="acct-loading">正在读取账号…</span>
+            </div>
             <label class="field">
               <span>你的代号</span>
               <input id="name-input" maxlength="12" autocomplete="nickname" spellcheck="false" placeholder="玩家">
@@ -251,6 +254,31 @@
       </div>
     </div>
 
+    <section id="shop" class="shop hidden" role="dialog" aria-modal="true" aria-labelledby="shop-title">
+      <div class="shop-panel">
+        <header class="shop-head">
+          <div>
+            <p class="eyebrow">ARMORY</p>
+            <h2 id="shop-title">金币商店</h2>
+          </div>
+          <div class="shop-balance" title="金币余额"><i class="coin" aria-hidden="true"></i><b id="shop-balance">0</b></div>
+          <button id="shop-close" class="gbtn gbtn-small" type="button" aria-label="关闭商店">关闭</button>
+        </header>
+        <nav id="shop-tabs" class="shop-tabs" role="tablist" aria-label="商品分类"></nav>
+        <p id="shop-desc" class="shop-desc"></p>
+        <div id="shop-grid" class="shop-grid"></div>
+        <footer class="shop-foot">
+          <div id="shop-earn" class="shop-earn"></div>
+          <details class="shop-more">
+            <summary>金币流水与排行榜</summary>
+            <div class="shop-more-grid">
+              <div><h3>最近流水</h3><ol id="shop-ledger" class="shop-ledger"></ol></div>
+              <div><h3>对战胜场榜</h3><ol id="shop-board" class="shop-board"></ol></div>
+            </div>
+          </details>
+        </footer>
+      </div>
+    </section>
     <div id="overlay" class="overlay hidden">
       <div class="overlay-panel" id="overlay-panel">
         <p class="eyebrow" id="overlay-eyebrow">TACTICAL PAUSE</p>
@@ -258,6 +286,7 @@
         <p id="overlay-text">鼠标已解锁。对局仍在继续，点击继续回到战斗。</p>
         <div id="overlay-score" class="overlay-score hidden"></div>
         <div id="overlay-stats" class="overlay-stats hidden"></div>
+        <div id="overlay-reward" class="overlay-reward hidden" aria-live="polite"></div>
         <div class="overlay-actions">
           <button id="btn-overlay-primary" class="gbtn gbtn-primary" type="button">继续游戏</button>
           <button id="btn-overlay-secondary" class="gbtn" type="button">退出对局</button>
@@ -302,6 +331,6 @@
     <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="/game/js/main.js?v=7"></script>
+  <script type="module" src="/game/js/main.js?v=8"></script>
 </body>
 </html>

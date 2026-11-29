@@ -71,6 +71,7 @@
           <h2 class="navlist-group">访问</h2>
           <a href="#security" data-sec="security"><svg class="icon" aria-hidden="true"><use href="#u-lock"/></svg>密码与身份验证</a>
           <a href="#sessions" data-sec="sessions"><svg class="icon" aria-hidden="true"><use href="#u-device"/></svg>登录设备</a>
+          <a href="#apps" data-sec="apps"><svg class="icon" aria-hidden="true"><use href="#u-key"/></svg>已授权应用</a>
           <h2 class="navlist-group">通知</h2>
           <a href="#notifications" data-sec="notifications"><svg class="icon" aria-hidden="true"><use href="#u-bell"/></svg>邮件订阅</a>
           <div class="navlist-sep"></div>
@@ -129,6 +130,11 @@
             <div class="subhead"><h2>登录设备</h2><button class="btn btn-sm" id="revoke-others" type="button">退出其他所有设备</button></div>
             <p class="subhead-desc">以下设备当前保持登录。不认识的设备请立即退出并修改密码。</p>
             <div class="box" id="sessions"></div>
+          </section>
+          <section data-panel="apps" hidden>
+            <div class="subhead"><h2>已授权应用</h2></div>
+            <p class="subhead-desc">这些应用通过「使用 GoutouStdio 账号登录」获得了访问权限。撤销后它们持有的令牌立即失效，下次需要重新授权；付款记录来自 SpacePay 回调。</p>
+            <div class="box" id="apps"></div>
           </section>
           <section data-panel="notifications" hidden>
             <div class="subhead"><h2>邮件订阅</h2></div>

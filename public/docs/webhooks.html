@@ -159,6 +159,44 @@ app.post('/webhooks/spacepay', (req, res) => {
         <li>重复投递是常态，不是异常：发货逻辑必须幂等（唯一索引 / 状态机）。</li>
       </ul>
 
+      <h2 id="relay">交给开放平台中继</h2>
+      <p>不想自己处理 SpacePay 的验签、去重和乱序，可以把 SpacePay 的 Webhook 地址填成开放平台，由平台做完这些再转发给你。玩家也能在「账号 → 已授权应用」里看到自己的付款记录。</p>
+      <ol class="steps">
+        <li><b>登记</b>让管理员执行 <code>node scripts/create-app.mjs webhook gs_app_… --spacepay-secret whsec_… --webhook-url https://game.example/webhooks/gs</code>，记下输出里的转发签名密钥 <code>gs_whsec_…</code>。</li>
+        <li><b>改 SpacePay</b>商户后台 → Webhook 填 <code>https://goutoustdio.top/oauth/spacepay/webhook/&lt;client_id&gt;</code>。</li>
+        <li><b>下单</b>创建支付时 <code>metadata</code> 放 <code>gs_user_id</code>（玩家的 <code>sub</code>），可选 <code>gs_client_id</code>（放了就会校验，防止串应用）。<code>success_url</code> 可以填平台的结果页 <code>https://goutoustdio.top/oauth/pay/return?client_id=…&amp;reference=…</code>。</li>
+        <li><b>收转发</b>你的地址收到 <code>X-GS-Event</code> / <code>X-GS-Delivery</code> / <code>X-GS-Signature</code>，签名格式与 SpacePay 完全一样，上面的 <code>verifySpacePay</code> 换成 <code>gs_whsec_…</code> 直接复用。</li>
+      </ol>
+      <table class="doc-table">
+        <thead><tr><th>平台做了什么</th><th>细节</th></tr></thead>
+        <tbody>
+          <tr><td>验签 + 时间窗</td><td>用你登记的 <code>whsec_…</code> 校验，时间戳超过 5 分钟拒收；密钥轮换期间头里有两个 <code>v1</code> 也能通过</td></tr>
+          <tr><td>去重</td><td>按 <code>X-SpacePay-Delivery</code>（缺省用事件 id），重复投递直接 200，不会二次转发</td></tr>
+          <tr><td>状态只进不退</td><td><code>CREATED → SUCCEEDED → PARTIALLY_REFUNDED → REFUNDED</code>；迟到的旧事件不会把订单改回去，退款额取最大值</td></tr>
+          <tr><td>金额防篡改</td><td>同一支付单后续事件的 <code>amount_cents</code> 与首次不同直接 409</td></tr>
+          <tr><td>解析玩家</td><td><code>metadata.gs_user_id</code> 换成平台用户，转发体里带 <code>gs_user: { sub, username, display_name }</code></td></tr>
+          <tr><td>可靠投递</td><td>先落库再异步发；10 秒超时；失败按 1 分钟、5 分钟、30 分钟、2 小时、6 小时重试，共 6 次；不跟随重定向</td></tr>
+        </tbody>
+      </table>
+      <div class="codeblock">
+        <div class="code-head"><div class="lang-tabs"><button class="active" data-lang="json">JSON</button></div><button class="copy">复制</button></div>
+<pre data-lang="json">{
+  "id": "gsevt_3c9f…",            // 转发事件 id，重试不变，用它去重
+  "type": "payment.succeeded",
+  "created": 1762800031,
+  "client_id": "gs_app_…",
+  "data": {
+    "payment_id": "pay_12", "reference": "order-2026-0001", "status": "SUCCEEDED",
+    "amount_cents": 500, "amount": "5.00", "currency": "USD", "refunded_cents": 0,
+    "sku": "monthly_pass", "gs_user_id": "10001",
+    "gs_user": { "sub": "10001", "username": "alice", "display_name": "Alice" },
+    "metadata": { "gs_user_id": "10001", "sku": "monthly_pass" }
+  },
+  "source": { "provider": "spacepay", "event_id": "evt_9f8e…", "delivery_id": "evt_9f8e…" }
+}</pre>
+      </div>
+      <p>Webhook 迟迟没到时，机密客户端可以主动查单：<code>GET /oauth/payments/&lt;reference&gt;</code>，用 Basic 认证带上 <code>client_id:client_secret</code>。</p>
+
       <h2 id="local">本地联调</h2>
       <ul>
         <li>没有公网地址时，先用 SpacePay 的「重投」功能对着内网穿透地址测试。</li>

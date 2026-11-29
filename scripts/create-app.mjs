@@ -3,9 +3,13 @@
 //   npm run app:create -- --name "我的游戏" --redirect http://localhost:5173/oauth/callback
 //   npm run app:create -- --name "服务端游戏" --redirect https://game.example/oauth/callback --secret
 //   node scripts/create-app.mjs list
+// 把开放平台当作 SpacePay 的支付回调（平台验签、记账后再签名转发给你的服务器）：
+//   npm run app:create -- --name "我的游戏" --redirect https://game.example/cb --secret \
+//        --webhook-url https://game.example/webhooks/gs --spacepay-secret whsec_xxx
+//   node scripts/create-app.mjs webhook gs_app_xxx --webhook-url https://… --spacepay-secret whsec_… [--rotate]
 import { parseArgs } from "node:util";
 import { db } from "../server/db.js";
-import { createClient, getClient } from "../server/oauth.js";
+import { createClient, getClient, updateClientWebhook, validRedirectUri } from "../server/oauth.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -16,6 +20,9 @@ const { values, positionals } = parseArgs({
     homepage: { type: "string" },
     secret: { type: "boolean", default: false },
     list: { type: "boolean", default: false },
+    "webhook-url": { type: "string" },
+    "spacepay-secret": { type: "string" },
+    rotate: { type: "boolean", default: false },
   },
 });
 
@@ -26,7 +33,36 @@ if (positionals[0] === "list" || values.list) {
     console.log(`${c.id}  ${c.name}${c.secret_hash ? "  [机密客户端]" : "  [公共客户端 · PKCE]"}${c.disabled ? "  [已停用]" : ""}`);
     console.log(`  回调: ${JSON.parse(c.redirect_uris).join(", ")}`);
     console.log(`  scope: ${c.scopes}  homepage: ${c.homepage || "-"}  创建: ${new Date(c.created_at).toISOString()}`);
+    if (c.spacepay_secret || c.webhook_url) {
+      console.log(`  SpacePay 回调: /oauth/spacepay/webhook/${c.id}${c.spacepay_secret ? "" : "  [缺 SpacePay 密钥]"}  转发到: ${c.webhook_url || "-"}`);
+    }
   }
+  process.exit(0);
+}
+
+const siteUrl = (process.env.SITE_URL || "https://goutoustdio.top").replace(/\/$/, "");
+function printWebhookInfo(id, out) {
+  console.log(`\nSpacePay 回调（在 SpacePay 商户后台 → Webhook 填这个地址）：`);
+  console.log(`  ${siteUrl}/oauth/spacepay/webhook/${id}`);
+  if (out.webhookUrl) {
+    console.log(`平台转发到：${out.webhookUrl}`);
+    console.log(`  转发签名密钥  ${out.webhookSecret}   ← 你的服务器用它校验 X-GS-Signature`);
+  }
+  console.log(`付款结果页（可作为 success_url）：${siteUrl}/oauth/pay/return?client_id=${id}&reference=<订单号>`);
+}
+
+if (positionals[0] === "webhook") {
+  const id = positionals[1];
+  if (!id || !getClient(id)) { console.error("用法：node scripts/create-app.mjs webhook <client_id> --webhook-url … --spacepay-secret … [--rotate]"); process.exit(1); }
+  try {
+    const out = updateClientWebhook(id, {
+      webhookUrl: values["webhook-url"],
+      spacepaySecret: values["spacepay-secret"],
+      rotate: values.rotate,
+    });
+    console.log(`已更新 ${id}：SpacePay 密钥${out.hasSpacepaySecret ? "已配置" : "未配置"}`);
+    printWebhookInfo(id, out);
+  } catch (e) { console.error(e.message); process.exit(1); }
   process.exit(0);
 }
 
@@ -38,16 +74,17 @@ const bad = scopes.filter((s) => !["profile", "email"].includes(s));
 if (!name || name.length > 60) { console.error("缺少 --name（1–60 字符）"); process.exit(1); }
 if (!redirects.length) { console.error("缺少 --redirect，例如 --redirect http://localhost:5173/oauth/callback"); process.exit(1); }
 for (const u of redirects) {
-  let ok = false;
-  try {
-    const url = new URL(u);
-    ok = !url.hash && (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)));
-  } catch { /* 非法 URL */ }
-  if (!ok) { console.error(`回调地址不合法：${u}（必须是 https，或本机 http://localhost）`); process.exit(1); }
+  if (!validRedirectUri(u)) { console.error(`回调地址不合法：${u}（必须是 https，或本机 http://localhost）`); process.exit(1); }
 }
 if (bad.length) { console.error(`不支持的 scope：${bad.join(" ")}（可选 profile、email）`); process.exit(1); }
 
-const out = createClient({ name, redirectUris: redirects, scopes, homepage: values.homepage || "", confidential: values.secret });
+let out;
+try {
+  out = createClient({
+    name, redirectUris: redirects, scopes, homepage: values.homepage || "", confidential: values.secret,
+    webhookUrl: values["webhook-url"] || "", spacepaySecret: values["spacepay-secret"] || "",
+  });
+} catch (e) { console.error(e.message); process.exit(1); }
 
 const app = getClient(out.id);
 console.log(`\n应用已创建：${name}`);
@@ -61,5 +98,6 @@ const params = new URLSearchParams({
   response_type: "code", client_id: app.id, redirect_uri: redirects[0],
   scope: app.scopes, state: "STATE", code_challenge: "CHALLENGE", code_challenge_method: "S256",
 });
-console.log(`  https://goutoustdio.top/oauth/authorize?${params.toString()}`);
+console.log(`  ${siteUrl}/oauth/authorize?${params.toString()}`);
+if (values["spacepay-secret"] || values["webhook-url"]) printWebhookInfo(app.id, { webhookUrl: app.webhook_url, webhookSecret: out.webhookSecret });
 console.log("");

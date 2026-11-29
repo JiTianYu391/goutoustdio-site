@@ -27,6 +27,7 @@ import {
   wrapAngle,
   serializePlayer,
 } from "../../public/game/js/shared.js";
+import { COSMETIC_BY_ID, DEFAULT_LOADOUT } from "../../public/game/js/cosmetics.js";
 
 const BOT_NAME = "训练机器人";
 const DISCONNECT_GRACE = 15000;
@@ -75,6 +76,10 @@ export class Room {
       connected: p.connected !== false,
       kills: p.kills,
       deaths: p.deaths,
+      // 账号玩家：带 ✓ 标记、称号与作战服（对手据此渲染外观）；游客与机器人用默认
+      account: !!p.userId,
+      title: COSMETIC_BY_ID.get(p.loadout?.title)?.text || "",
+      outfit: p.loadout?.outfit || DEFAULT_LOADOUT.outfit,
     };
   }
 
@@ -117,6 +122,8 @@ export class Room {
     p.conn = conn;
     p.connected = true;
     p.sessionId = conn.sessionId;
+    p.userId = conn.userId || null;
+    p.loadout = conn.loadout || { ...DEFAULT_LOADOUT };
     p.inputQueue = [];
     p.lastAck = 0;
     p.rtt = 0.08;
@@ -140,6 +147,8 @@ export class Room {
     const p = createPlayerState(spawn, slot, BOT_NAME);
     p.bot = true;
     p.conn = null;
+    p.userId = null;
+    p.loadout = { ...DEFAULT_LOADOUT };
     p.connected = true;
     p.inputQueue = [];
     p.lastAck = 0;
@@ -182,6 +191,8 @@ export class Room {
 
   beginCountdown(duration) {
     this.state = "countdown";
+    this.matchSeq = (this.matchSeq || 0) + 1;
+    this.liveStartedAt = null;
     this.countdownEnd = this.time + duration;
     this.winner = null;
     this.endReason = null;
@@ -216,6 +227,7 @@ export class Room {
 
   startMatch() {
     this.state = "live";
+    this.liveStartedAt = this.time;
     this.countdownEnd = 0;
     this.pendingEvents = [];
     this.history = [];
@@ -247,6 +259,26 @@ export class Room {
     });
     this.broadcastRoomInfo();
     this.pushSnapshot(true);
+    // 结算交给外部（金币、战绩）；失败不能影响对局本身
+    if (this.onEnded) {
+      try {
+        this.onEnded(this, {
+          winnerSlot,
+          reason,
+          liveSeconds: this.liveStartedAt === null || this.liveStartedAt === undefined ? 0 : this.time - this.liveStartedAt,
+        });
+      } catch (err) {
+        console.error("[game] 结算失败", err);
+      }
+    }
+  }
+
+  /** 玩家在房间里换了外观（商店装备后） */
+  setLoadout(conn, loadout) {
+    const p = conn?.player;
+    if (!p || p.bot || this.seats[p.slot] !== p) return;
+    p.loadout = loadout;
+    this.broadcastRoomInfo();
   }
 
   rematch() {
