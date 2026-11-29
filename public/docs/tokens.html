@@ -34,7 +34,8 @@
           <tr><td>refresh token</td><td>30 天，每次刷新轮换</td><td>换取新的 access / refresh，旧的一对立即作废</td></tr>
         </tbody>
       </table>
-      <div class="callout warn"><span class="ico">!</span><span>刷新令牌是<b>一次性</b>的：刷新成功后必须保存新的 <code>refresh_token</code>。并发刷新会有一个请求失败，这是预期行为——同一玩家请串行刷新。</span></div>
+      <div class="callout warn"><span class="ico">!</span><span>刷新令牌是<b>一次性</b>的：刷新成功后必须保存新的 <code>refresh_token</code>。同一个 refresh token 被用第二次（包括并发刷新、旧令牌被备份还原）会被当成泄露：这次授权下的<b>全部令牌立即作废</b>，玩家要重新登录。同一玩家请串行刷新，多实例部署时加锁。</span></div>
+      <p>机密客户端刷新时用 Basic 认证（<code>-u "$CLIENT_ID:$CLIENT_SECRET"</code>）或在表单里带 <code>client_secret</code>；refresh token 与签发它的应用绑定，换别的应用的 <code>client_id</code> 来刷新会得到 <code>invalid_grant</code>。刷新时可以带更小的 <code>scope</code> 收窄权限，不能扩大（<code>invalid_scope</code>）。</p>
 
       <h2 id="refresh">刷新令牌</h2>
       <div class="endpoint"><span class="method post">POST</span><code>https://goutoustdio.top/oauth/token</code></div>
@@ -90,12 +91,12 @@ save(tok); // 两个令牌都要更新</pre>
       <p>令牌无效、过期或账号被封禁时返回 <code>401</code>：</p>
       <div class="codeblock">
         <div class="code-head"><div class="lang-tabs"><button class="active" data-lang="json">JSON</button></div><button class="copy">复制</button></div>
-<pre data-lang="json">{ "error": "invalid_token", "error_description": "access_token 无效或已过期" }</pre>
+<pre data-lang="json">{ "error": "invalid_token", "error_description": "access_token 无效、已过期或账号不可用" }</pre>
       </div>
 
       <h2 id="revoke">撤销令牌</h2>
       <div class="endpoint"><span class="method post">POST</span><code>https://goutoustdio.top/oauth/revoke</code></div>
-      <p>玩家在游戏里「解绑 / 退出」时调用，access token 或 refresh token 都可以传。按 RFC 7009，无论令牌是否存在都返回 <code>200</code>。</p>
+      <p>玩家在游戏里「解绑 / 退出」时调用，access token 或 refresh token 都可以传。传 refresh token 会让这次授权下的全部令牌下线，传 access token 只作废这一个。按 RFC 7009，无论令牌是否存在都返回 <code>200</code>；但应用凭据（机密客户端的 secret）不对时返回 <code>401 invalid_client</code>。玩家自己也可以在「账号 → 已授权应用」撤销，效果相同。</p>
       <div class="codeblock">
         <div class="code-head"><div class="lang-tabs"><button class="active" data-lang="curl">curl</button></div><button class="copy">复制</button></div>
 <pre data-lang="curl">curl -X POST https://goutoustdio.top/oauth/revoke \
@@ -112,6 +113,9 @@ save(tok); // 两个令牌都要更新</pre>
         <li>玩家的游戏内昵称与 GoutouStdio 昵称可以不同；以你游戏内的昵称为准，别每次登录覆盖。</li>
       </ul>
 
+      <h2 id="introspect">服务端校验令牌</h2>
+      <p>游戏服务端收到客户端带来的 access token 时，不要只信客户端，用 <code>POST /oauth/introspect</code> 问平台它现在是否有效、属于谁（RFC 7662，细节见 <a href="/docs/oauth#introspect">账号登录</a>）。该接口只对本应用签发的令牌返回 <code>active: true</code>，推荐每次进入对局时调用一次，之后用自己的会话。</p>
+
       <h2 id="discovery">端点发现</h2>
       <p>如果你的框架支持 OAuth 元数据，可以直接读：</p>
       <div class="codeblock">
@@ -123,10 +127,16 @@ save(tok); // 两个令牌都要更新</pre>
   "token_endpoint": "https://goutoustdio.top/oauth/token",
   "userinfo_endpoint": "https://goutoustdio.top/oauth/userinfo",
   "revocation_endpoint": "https://goutoustdio.top/oauth/revoke",
+  "introspection_endpoint": "https://goutoustdio.top/oauth/introspect",
   "scopes_supported": ["profile", "email"],
   "response_types_supported": ["code"],
+  "response_modes_supported": ["query"],
   "grant_types_supported": ["authorization_code", "refresh_token"],
-  "code_challenge_methods_supported": ["S256"]
+  "code_challenge_methods_supported": ["S256"],
+  "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
+  "prompt_values_supported": ["none", "consent", "login"],
+  "authorization_response_iss_parameter_supported": true,
+  "service_documentation": "https://goutoustdio.top/docs/oauth"
 }</pre>
       </div>
     </article>

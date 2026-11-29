@@ -31,7 +31,7 @@
       <ol class="steps">
         <li><b>入驻商户</b>登录 SpacePay，在「我的 → 商户后台」提交入驻，等运营审核通过。</li>
         <li><b>创建 API Key</b>审核通过后在「API 密钥」创建 <code>sp_live_…</code>。密钥只显示一次，放在服务端环境变量。</li>
-        <li><b>配置 Webhook</b>在「Webhook」填游戏服务器的 HTTPS 地址，保存签名密钥（<code>whsec_…</code>）。</li>
+        <li><b>配置 Webhook</b>在「Webhook」填游戏服务器的 HTTPS 地址，保存签名密钥（<code>whsec_…</code>）。也可以填开放平台的中继地址，由平台验签、去重后再转发给你，见 <a href="/docs/webhooks#relay">回调与验签</a>。</li>
       </ol>
 
       <h2 id="basics">基础信息</h2>
@@ -58,9 +58,9 @@
           <tr><td><code>reference</code></td><td>否</td><td>你的业务订单号（≤80 字符）。同一商户内相同 reference + 相同金额返回同一笔支付，是业务幂等键</td></tr>
           <tr><td><code>description</code></td><td>否</td><td>商品名（≤200 字符），显示在收款页。由客户端商品配置传入；缺省兜底为「100 钻石」</td></tr>
           <tr><td><code>customer_email</code></td><td>否</td><td>付款人邮箱，可用于对账</td></tr>
-          <tr><td><code>success_url</code></td><td>否</td><td>付款成功后跳回的地址，必须是你的游戏域名</td></tr>
+          <tr><td><code>success_url</code></td><td>否</td><td>付款成功后跳回的地址，必须是你的游戏域名；用了中继时也可以填 <code>https://goutoustdio.top/oauth/pay/return?client_id=…&amp;reference=…</code>，玩家会先看到支付结果页再回到你的游戏</td></tr>
           <tr><td><code>cancel_url</code></td><td>否</td><td>玩家取消后跳回的地址</td></tr>
-          <tr><td><code>metadata</code></td><td>否</td><td>自定义对象，序列化后 ≤2KB，回调原样带回。至少放 <code>gs_user_id</code> 和 <code>sku</code></td></tr>
+          <tr><td><code>metadata</code></td><td>否</td><td>自定义对象，序列化后 ≤2KB，回调原样带回。至少放 <code>gs_user_id</code> 和 <code>sku</code>；用中继时可加 <code>gs_client_id</code>（平台会校验它与回调地址里的应用一致）</td></tr>
         </tbody>
       </table>
       <p>请求头带 <code>Idempotency-Key</code>（UUID v4）：超时重试时不会重复扣款，24 小时内同键同参数直接重放原响应。</p>

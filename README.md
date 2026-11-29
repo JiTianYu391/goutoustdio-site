@@ -41,14 +41,18 @@ GoutouStdio 小组官方网站，部署在 FadeHost，域名 [goutoustdio.top](h
 给游戏 / 第三方应用的接入能力，文档在 `/docs`（`public/docs/`，无构建步骤，侧栏由 `docs.js` 生成）。
 
 - **账号登录**：OAuth 2.0 授权码 + PKCE，端点在 `/oauth/*`（`server/oauth.js`）。公共客户端无密钥，机密客户端用 `--secret` 创建。授权页由服务端渲染，未登录先去登录页，登录后自动回来。
-- **注册应用**：`npm run app:create -- --name "我的游戏" --redirect https://game.example/oauth/callback`，`node scripts/create-app.mjs list` 查看。数据落在 `oauth_clients` / `oauth_codes` / `oauth_tokens` / `oauth_consents` 四张表。
+- **注册应用**：`npm run app:create -- --name "我的游戏" --redirect https://game.example/oauth/callback`，`node scripts/create-app.mjs list` 查看；已有应用补 SpacePay 回调用 `node scripts/create-app.mjs webhook <client_id> …`。数据落在 `oauth_clients` / `oauth_codes` / `oauth_tokens` / `oauth_consents` 四张表，中继另有 `pay_events` / `pay_orders` / `pay_outbox`。
 - **充值**：不在本站收款，直接用 SpacePay 商户 API（`pay.goutoustdio.top`），文档里讲清楚了商品配置、幂等、二维码付款页和 Webhook 验签。
 - **示例**：`examples/game/` 是一个零依赖 Node 小游戏，登录 + 客户端商品配置 + 扫码付款页 + 回调发货，`node examples/game/server.mjs` 直接跑。
 
 - **安全加固**（参照 RFC 9700）：refresh token 绑定应用、被重放时整条令牌家族作废；授权码重放会撤销它签发的令牌；同意页带会话绑定的 CSRF 令牌；授权响应带 `iss`（RFC 9207）；支持 `prompt=none`；新增令牌自省 `/oauth/introspect`（RFC 7662）。玩家可在「账号 → 已授权应用」查看并撤销授权。
 - **SpacePay 回调中继**：SpacePay 的 Webhook 可以直接填 `/oauth/spacepay/webhook/<client_id>`。平台用应用登记的 `whsec_…` 验签（5 分钟时间窗）、按投递 id 去重、支付单状态只进不退、金额防篡改，再用平台密钥签名转发到应用的 `webhook_url`（outbox 持久化，失败按 1m/5m/30m/2h/6h 重试）。另有机密客户端查单 `GET /oauth/payments/:reference` 和付款结果页 `/oauth/pay/return`。代码在 `server/payments.js`，配置用 `node scripts/create-app.mjs webhook <client_id> --spacepay-secret … --webhook-url …`。
 
-文档页：`/docs`、`/docs/oauth`、`/docs/tokens`、`/docs/recharge`、`/docs/webhooks`、`/docs/errors`、`/docs/example`。测试：`npm test`（OAuth 全流程 + 文档路由）。
+文档页：`/docs`、`/docs/oauth`、`/docs/tokens`、`/docs/recharge`、`/docs/webhooks`、`/docs/errors`、`/docs/example`。
+
+站内后端接口与数据（智考中心类型与周期、中继数据流、游戏金币规则与 WebSocket 新增消息、运维注意事项）见 [`docs/internal-api.md`](docs/internal-api.md)。
+
+测试：`npm test`（智考、OAuth 加固与 SpacePay 中继、游戏经济、既有流程与文档路由，各文件覆盖范围见 internal-api 的“测试”一节）。
 
 ## 智考中心（/exam）
 

@@ -96,7 +96,8 @@
       <table class="doc-table">
         <thead><tr><th>用途</th><th>地址</th><th>说明</th></tr></thead>
         <tbody>
-          <tr><td>账号授权</td><td><code>https://goutoustdio.top</code></td><td><code>/oauth/authorize</code>、<code>/oauth/token</code>、<code>/oauth/userinfo</code></td></tr>
+          <tr><td>账号授权</td><td><code>https://goutoustdio.top</code></td><td><code>/oauth/authorize</code>、<code>/oauth/token</code>、<code>/oauth/userinfo</code>、<code>/oauth/introspect</code>、<code>/oauth/revoke</code></td></tr>
+          <tr><td>支付回调中继（可选）</td><td><code>https://goutoustdio.top</code></td><td><code>/oauth/spacepay/webhook/&lt;client_id&gt;</code>、<code>/oauth/payments/&lt;reference&gt;</code>、<code>/oauth/pay/return</code>，见 <a href="/docs/webhooks#relay">回调与验签</a></td></tr>
           <tr><td>充值收款</td><td><code>https://pay.goutoustdio.top</code></td><td>SpacePay 商户 API，<code>/api/v1/payments</code>，<a href="https://pay.goutoustdio.top/docs" rel="noopener">完整接口文档</a></td></tr>
         </tbody>
       </table>
@@ -107,7 +108,7 @@
         <li><b>注册应用，拿到 client_id</b>在服务器上执行一条命令。公共客户端（游戏本体、网页游戏）不生成密钥，只靠 PKCE。</li>
         <li><b>接入登录</b>把玩家浏览器送到 <code>/oauth/authorize</code>，回调里用 <code>code</code> 换令牌，再取 <code>/oauth/userinfo</code> 得到 <code>sub</code>。</li>
         <li><b>开通商户，创建充值单</b>在 <a href="https://pay.goutoustdio.top/merchant">SpacePay 商户后台</a>申请入驻并创建 API Key，服务端调用 <code>POST /api/v1/payments</code>。</li>
-        <li><b>接收回调，发货</b>配置 Webhook 地址，验签后按 <code>metadata.gs_user_id</code> 给玩家加余额或发道具。</li>
+        <li><b>接收回调，发货</b>配置 Webhook 地址，验签后按 <code>metadata.gs_user_id</code> 给玩家加余额或发道具。想省掉验签、去重和乱序处理，可以让开放平台中继（<a href="/docs/webhooks#relay">怎么配</a>）。</li>
       </ol>
 
       <h2 id="register">1. 注册应用</h2>

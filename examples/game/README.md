@@ -29,6 +29,16 @@ export GS_BASE=http://localhost:8080
 
 Webhook 需要公网 HTTPS 才能收到。本地联调可以先用内网穿透，或在 SpacePay 后台用「重投」对着你的临时地址测试。
 
+## 不想自己验签？让开放平台中继
+
+示例里的 `/webhooks/spacepay` 自己验签、去重、发货。如果希望由开放平台先验签、去重、记账再转发，可以改成：
+
+1. 让管理员登记：`node scripts/create-app.mjs webhook <client_id> --spacepay-secret whsec_… --webhook-url https://你的域名/webhooks/gs`，记下输出的转发密钥 `gs_whsec_…`。
+2. SpacePay 后台 Webhook 填 `https://goutoustdio.top/oauth/spacepay/webhook/<client_id>`。
+3. 示例里验签时把密钥换成 `gs_whsec_…`、请求头换成 `X-GS-Signature`（格式与 SpacePay 相同），去重键用 `X-GS-Delivery`。事件体多了 `data.gs_user`，状态由平台保证只进不退。
+
+详见站内文档 `/docs/webhooks#relay`。
+
 ## 文件
 
 | 文件 | 作用 |
