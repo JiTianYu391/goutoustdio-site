@@ -46,10 +46,11 @@
           <tr><td><code>state</code></td><td>强烈建议</td><td>随机串，回调时原样带回，用来防 CSRF 和串号</td></tr>
           <tr><td><code>code_challenge</code></td><td>是</td><td>43–128 位 base64url：<code>BASE64URL(SHA256(verifier))</code></td></tr>
           <tr><td><code>code_challenge_method</code></td><td>是</td><td>只支持 <code>S256</code>；<code>plain</code> 会被拒绝</td></tr>
-          <tr><td><code>prompt</code></td><td>否</td><td><code>consent</code> 强制重新显示授权页</td></tr>
+          <tr><td><code>prompt</code></td><td>否</td><td><code>consent</code> 强制重新显示授权页；<code>none</code> 静默检查：已登录且已授权直接返回 code，否则带回 <code>login_required</code> / <code>consent_required</code>，不会出现任何页面</td></tr>
         </tbody>
       </table>
       <p>参数不合法时直接显示错误页（不会跳转），这是为了防止把玩家送到未登记的回调地址；其他错误按 OAuth 规范带回 <code>redirect_uri</code>。</p>
+      <p>回调里除了 <code>code</code> 和 <code>state</code> 还会带 <code>iss=https://goutoustdio.top</code>（RFC 9207）。同时接入多个登录提供方时，先核对 <code>iss</code> 再用 code 换令牌，可以防止“混淆攻击”。</p>
 
       <h2 id="pkce">生成 PKCE</h2>
       <div class="codeblock">
@@ -161,9 +162,42 @@ const { access_token, refresh_token, expires_in } = await r.json();</pre>
           <tr><td><code>invalid_request</code></td><td>缺参数、PKCE 不合法</td><td>检查 <code>code_challenge</code> 长度与方法</td></tr>
           <tr><td><code>invalid_scope</code></td><td>请求了应用未登记的 scope</td><td>用注册时的 scope，或重新注册应用</td></tr>
           <tr><td><code>unsupported_response_type</code></td><td>不是 <code>code</code></td><td>固定用授权码模式</td></tr>
+          <tr><td><code>login_required</code></td><td><code>prompt=none</code> 但玩家没登录</td><td>去掉 <code>prompt</code> 再跳一次授权页</td></tr>
+          <tr><td><code>consent_required</code></td><td><code>prompt=none</code> 但玩家没授权过</td><td>同上，让玩家看到授权页</td></tr>
         </tbody>
       </table>
       <div class="callout tip"><span class="ico">✓</span><span>本地调试想跳过「已授权直接放行」：授权 URL 加 <code>&amp;prompt=consent</code>，每次都会显示授权页。</span></div>
+
+      <h2 id="security">令牌安全</h2>
+      <p>平台按 OAuth 2.0 安全最佳实践（RFC 9700）处理下面几种情况，接入方不用额外写代码，但要知道会发生什么：</p>
+      <table class="doc-table">
+        <thead><tr><th>情况</th><th>平台的处理</th><th>你的应用会看到</th></tr></thead>
+        <tbody>
+          <tr><td>refresh token 被用了第二次</td><td>判定为泄露，这次授权签发过的全部令牌（含刚换出的新令牌）立即作废</td><td><code>invalid_grant</code>，玩家需要重新登录</td></tr>
+          <tr><td>授权码被用了第二次</td><td>撤销用这个授权码换出的令牌</td><td><code>invalid_grant</code></td></tr>
+          <tr><td>用 A 应用的 refresh token 找 B 应用的凭据去刷新</td><td>拒绝；令牌和签发它的应用绑定</td><td><code>invalid_grant</code></td></tr>
+          <tr><td>刷新时带了更大的 <code>scope</code></td><td>拒绝；只能缩小不能扩大</td><td><code>invalid_scope</code></td></tr>
+          <tr><td>玩家在「账号 → 已授权应用」撤销了授权</td><td>删除该应用持有的全部令牌</td><td><code>userinfo</code> 返回 401</td></tr>
+          <tr><td>玩家被封禁 / 应用被停用</td><td>令牌立即不可用</td><td><code>userinfo</code> 返回 401</td></tr>
+        </tbody>
+      </table>
+      <div class="callout warn"><span class="ico">!</span><span>并发刷新也会触发重放保护：同一个 refresh token 只能由一个请求去换。多实例部署时给刷新加锁，或者让一个进程统一刷新。</span></div>
+      <p>授权页的「允许」按钮带一次性 CSRF 令牌（绑定玩家当前会话和你的应用），别的网站无法替玩家点“允许”。</p>
+
+      <h2 id="introspect">令牌自省与撤销</h2>
+      <div class="endpoint"><span class="method post">POST</span><code>https://goutoustdio.top/oauth/introspect</code></div>
+      <p>游戏服务端收到客户端带来的 access token 时，用应用凭据问平台“这个令牌现在还有效吗、属于谁”（RFC 7662）。只能查自己应用签发的令牌，别的应用的令牌一律返回 <code>{"active": false}</code>。</p>
+      <div class="codeblock">
+        <div class="code-head"><div class="lang-tabs"><button class="active" data-lang="shell">curl</button></div><button class="copy">复制</button></div>
+<pre data-lang="shell">curl https://goutoustdio.top/oauth/introspect \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d token=gs_at_…
+
+{ "active": true, "client_id": "gs_app_…", "sub": "10001", "username": "alice",
+  "scope": "profile", "exp": 1762807200, "iat": 1762800000, "token_type": "Bearer" }</pre>
+      </div>
+      <div class="endpoint"><span class="method post">POST</span><code>https://goutoustdio.top/oauth/revoke</code></div>
+      <p>玩家在游戏里点“退出登录”时调用。传 refresh token 会让这次授权下的全部令牌下线；传 access token 只作废这一个。令牌不存在也返回 200（RFC 7009），但应用凭据错误返回 401。</p>
     </article>
   </main>
 </div>

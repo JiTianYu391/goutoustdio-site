@@ -42,6 +42,18 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-cap" viewBox="0 0 24 24"><path d="M2.5 9.5L12 5l9.5 4.5L12 14z"/><path d="M6.5 11.5V16c0 1.4 2.5 3 5.5 3s5.5-1.6 5.5-3v-4.5M21.5 9.5v5"/></symbol>
+    <symbol id="i-report" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></symbol>
+    <symbol id="i-paper" viewBox="0 0 24 24"><path d="M6.5 3.5h7.5l4 4v13h-11.5z"/><path d="M13.5 3.5v4.5h4.5M9.5 12.5h5M9.5 16h5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5h9.5a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z"/><path d="M5 16.5a3 3 0 0 1 3-3h9.5M9 8.5h5"/></symbol>
+    <symbol id="i-exams" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15.5" rx="2.5"/><path d="M8 3.5v3M16 3.5v3M4 10h16M8 14h3M8 17h6"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8.5V5.5A1.5 1.5 0 0 1 5.5 4h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3M4 12h16"/></symbol>
+    <symbol id="i-pie" viewBox="0 0 24 24"><path d="M12 3.5v8.5h8.5A8.5 8.5 0 1 1 12 3.5z"/><path d="M15 3.8A8.5 8.5 0 0 1 20.2 9H15z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c.6-3.5 3.3-5.5 6.5-5.5s5.9 2 6.5 5.5M16 5.2a3.5 3.5 0 0 1 0 6.6M18 14.8c2 .6 3.2 2.4 3.5 5.2"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.5l3 2"/></symbol>
+    <symbol id="i-duplicate" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5M14 11.5v5M11.5 14h5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></symbol>
   </svg>
   <a class="skip-link" href="#main">跳到正文</a>
   <header class="site-header">
@@ -58,12 +70,15 @@
   <script src="/js/nav-config.js"></script>
   <!-- chrome:end -->
 
-  <main id="main" class="ui">
+  <main id="main" class="ui exam-page">
     <section class="exam-topbar">
       <div class="container exam-topbar-inner">
         <div class="exam-brand-head">
-          <div class="exam-brand-title">GoutouStdio 智考中心</div>
-          <div class="exam-brand-sub">4 位考号认证 · 答题卡 AI 阅卷 · 学情诊断</div>
+          <span class="exam-brand-mark" aria-hidden="true"><svg class="icon"><use href="#i-cap"/></svg></span>
+          <div>
+            <div class="exam-brand-title">智考中心</div>
+            <div class="exam-brand-sub">实习考 · 周考 · 月考 · 答题卡 AI 阅卷 · 学情诊断</div>
+          </div>
         </div>
         <div class="exam-user-bar" id="exam-id-card" aria-label="考生身份与概览">
           <span class="small muted">正在校验会话…</span>
@@ -77,16 +92,16 @@
           <aside class="exam-sidebar" id="exam-sidebar" aria-label="智考导航" hidden>
             <div class="exam-nav-group">
               <div class="exam-nav-label">我的学情</div>
-              <button type="button" class="exam-nav-item" data-tab="report" aria-selected="true">成绩报告</button>
-              <button type="button" class="exam-nav-item" data-tab="papers" aria-selected="false">我的答卷</button>
-              <button type="button" class="exam-nav-item" data-tab="mistakes" aria-selected="false">错题本 <span class="counter" id="mistake-count" hidden></span></button>
+              <button type="button" class="exam-nav-item" data-tab="report" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-report"/></svg><span class="nav-text">成绩报告</span></button>
+              <button type="button" class="exam-nav-item" data-tab="papers" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-paper"/></svg><span class="nav-text">我的答卷</span></button>
+              <button type="button" class="exam-nav-item" data-tab="mistakes" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span class="nav-text">错题本</span><span class="counter" id="mistake-count" hidden></span></button>
             </div>
             <div class="exam-nav-group" id="exam-admin-nav" hidden>
               <div class="exam-nav-label">考务工作台</div>
-              <button type="button" class="exam-nav-item" data-tab="admin-exams" aria-selected="false">考试与题库</button>
-              <button type="button" class="exam-nav-item" data-tab="admin-scoring" aria-selected="false">阅卷中心</button>
-              <button type="button" class="exam-nav-item" data-tab="admin-analytics" aria-selected="false">考情分析</button>
-              <button type="button" class="exam-nav-item" data-tab="admin-users" aria-selected="false">成员与考号</button>
+              <button type="button" class="exam-nav-item" data-tab="admin-exams" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-exams"/></svg><span class="nav-text">考试与题库</span></button>
+              <button type="button" class="exam-nav-item" data-tab="admin-scoring" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span class="nav-text">阅卷中心</span></button>
+              <button type="button" class="exam-nav-item" data-tab="admin-analytics" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-pie"/></svg><span class="nav-text">考情分析</span></button>
+              <button type="button" class="exam-nav-item" data-tab="admin-users" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span class="nav-text">成员与考号</span></button>
             </div>
           </aside>
           <div class="exam-stage" id="exam-root"></div>

@@ -64,9 +64,18 @@ test("拒绝回调地址不一致的请求", async () => {
   assert.equal(r.status, 400);
 });
 
+// 同意页里的 CSRF 令牌（绑定当前会话与应用）
+async function consentCsrf() {
+  const page = await fetch(`${base}/oauth/authorize?${authQuery({ prompt: "consent" })}`, { headers: { cookie }, redirect: "manual" });
+  const m = /name="csrf" value="([^"]+)"/.exec(await page.text());
+  assert.ok(m, "同意页应带 csrf 隐藏字段");
+  return m[1];
+}
+
 test("同意授权 → 换令牌 → 读取用户信息", async () => {
   const form = authQuery();
   form.set("decision", "allow");
+  form.set("csrf", await consentCsrf());
   const r = await fetch(`${base}/oauth/authorize`, {
     method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual",
   });
@@ -105,6 +114,7 @@ test("同意授权 → 换令牌 → 读取用户信息", async () => {
 test("错误的 code_verifier 被拒绝", async () => {
   const form = authQuery({ state: "s2", prompt: "consent" });
   form.set("decision", "allow");
+  form.set("csrf", await consentCsrf());
   const r = await fetch(`${base}/oauth/authorize`, {
     method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual",
   });
@@ -120,6 +130,7 @@ test("错误的 code_verifier 被拒绝", async () => {
 test("refresh token 轮换：旧的立即失效", async () => {
   const form = authQuery({ state: "s3" });
   form.set("decision", "allow");
+  form.set("csrf", await consentCsrf());
   const r = await fetch(`${base}/oauth/authorize`, {
     method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual",
   });

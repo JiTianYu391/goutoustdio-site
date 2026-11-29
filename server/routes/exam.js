@@ -10,6 +10,10 @@ import {
 } from "../util.js";
 import { parseExamDocument } from "../exam-parser.js";
 import { getDeepSeekConfig, saveDeepSeekConfig, parseExamPhotosWithAI, gradeExamPapersWithAI } from "../exam-ai-parser.js";
+import {
+  EXAM_TYPES, isExamType, examTypeLabel, parseExamDate, formatDate, periodKey, periodLabel,
+  nextPeriodDate, TREND_EXCLUDED_TYPES,
+} from "../exam-types.js";
 
 const r = Router();
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -103,6 +107,104 @@ async function allocateExamNoAndRegister({ fullName, department, emailVerified }
   const err = new Error("考号分配冲突，请重试");
   err.status = 409;
   throw err;
+}
+
+/** 路径 / 查询里的数字 ID：必须是正整数，否则返回 0（调用方按“不存在”处理） */
+const toId = (v) => {
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+};
+
+/** 考试对外结构（列表 / 详情 / 管理端共用，保证字段一致） */
+function examDto(ex, extra = {}) {
+  return {
+    id: ex.id,
+    title: ex.title,
+    examType: ex.exam_type || "other",
+    examTypeLabel: examTypeLabel(ex.exam_type),
+    period: ex.period || "",
+    periodLabel: periodLabel(ex.period),
+    term: ex.term,
+    examDate: ex.exam_date,
+    description: ex.description,
+    status: ex.status,
+    showRank: !!ex.show_rank,
+    version: ex.version || 1,
+    createdAt: ex.created_at,
+    updatedAt: ex.updated_at,
+    ...extra,
+  };
+}
+
+/** 校验科目配置；重名科目会让成绩录入和报表对不上，直接拒绝 */
+function cleanSubjects(list) {
+  if (!Array.isArray(list) || !list.length || list.length > 20) {
+    throw Object.assign(new Error("请至少配置 1 个科目（最多 20 个）"), { status: 400 });
+  }
+  const seen = new Set();
+  return list.map((s, i) => {
+    const name = str(s?.name).trim().slice(0, 40);
+    if (!name) throw Object.assign(new Error(`第 ${i + 1} 个科目名称不能为空`), { status: 400 });
+    const key = name.toLowerCase();
+    if (seen.has(key)) throw Object.assign(new Error(`科目「${name}」重复了`), { status: 400 });
+    seen.add(key);
+    const fullScore = Math.max(1, Math.min(1000, round1(num(s?.fullScore, 100))));
+    const passScore = Math.max(0, Math.min(fullScore, round1(num(s?.passScore, round1(fullScore * 0.6)))));
+    const excellentScore = Math.max(passScore, Math.min(fullScore, round1(num(s?.excellentScore, round1(fullScore * 0.85)))));
+    const questions = parseQuestions(s?.questions, fullScore);
+    const nos = new Set();
+    for (const q of questions) {
+      if (nos.has(q.no)) throw Object.assign(new Error(`科目「${name}」的题号 ${q.no} 重复`), { status: 400 });
+      nos.add(q.no);
+    }
+    return { id: toId(s?.id), name, fullScore, passScore, excellentScore, questions, sortOrder: i };
+  });
+}
+
+/** 读取并校验考试元信息（新建时 base=null，编辑时用旧值兜底） */
+function cleanExamMeta(body, base) {
+  const pick = (k, fallback) => (body[k] !== undefined ? body[k] : fallback);
+  const title = str(pick("title", base?.title)).trim();
+  if (title.length < 2 || title.length > 100) throw Object.assign(new Error("考试名称需为 2–100 字"), { status: 400 });
+  const examType = str(pick("examType", base?.exam_type || "other")).trim();
+  if (!isExamType(examType)) {
+    throw Object.assign(new Error(`考试类型无效，可选：${EXAM_TYPES.map((t) => t.label).join(" / ")}`), { status: 400 });
+  }
+  const rawDate = str(pick("examDate", base?.exam_date || "")).trim();
+  let examDate;
+  if (!rawDate) examDate = formatDate(new Date());
+  else {
+    const dt = parseExamDate(rawDate);
+    if (!dt) throw Object.assign(new Error("考试日期格式应为 YYYY-MM-DD，且必须是真实日期"), { status: 400 });
+    examDate = formatDate(dt);
+  }
+  const statusIn = str(pick("status", base?.status || "draft"));
+  if (!ALLOWED_STATUS.has(statusIn)) throw Object.assign(new Error("状态只能是 draft 或 published"), { status: 400 });
+  const showRankIn = pick("showRank", base ? !!base.show_rank : true);
+  return {
+    title,
+    examType,
+    examDate,
+    period: periodKey(examType, examDate),
+    term: str(pick("term", base?.term || "")).trim().slice(0, 40),
+    description: str(pick("description", base?.description || "")).trim().slice(0, 500),
+    status: statusIn,
+    showRank: showRankIn === false || showRankIn === 0 ? 0 : 1,
+  };
+}
+
+/** 同类型同周期已有考试时给出提醒（不拦截：一周可能有两场周考） */
+function periodWarnings(meta, selfId = 0) {
+  if (!meta.period) return [];
+  const dup = db.prepare("SELECT id, title FROM exams WHERE exam_type=? AND period=? AND id<>?").all(meta.examType, meta.period, selfId);
+  return dup.length
+    ? [`${periodLabel(meta.period)}已有 ${dup.length} 场${examTypeLabel(meta.examType)}：${dup.map((d) => d.title).join("、")}`]
+    : [];
+}
+
+function sendErr(res, e, fallback) {
+  const status = Number(e?.status) >= 400 && Number(e?.status) < 500 ? Number(e.status) : 400;
+  return res.status(status).json({ error: e?.message || fallback });
 }
 
 const num = (v, def = 0) => {
@@ -567,7 +669,23 @@ function syncMistakes(userId, examId, subjectId, items, absent) {
   }
 }
 
-function normalizeAndSaveScore({ examId, subject, userId, gradedBy, payload }) {
+function logScoreChange({ examId, subjectId, userId, action, source, before, after, actorId }) {
+  const same = before && after && before.score === after.score && !!before.absent === !!after.absent;
+  if (action === "save" && same) return;
+  db.prepare(`
+    INSERT INTO exam_score_logs (exam_id, subject_id, user_id, action, source, old_score, new_score, old_absent, new_absent, actor_id, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)
+  `).run(
+    examId, subjectId ?? null, userId, action, source || "manual",
+    before ? before.score : null, after ? after.score : null,
+    before ? (before.absent ? 1 : 0) : null, after ? (after.absent ? 1 : 0) : null,
+    actorId ?? null, Date.now(),
+  );
+}
+
+function normalizeAndSaveScore({ examId, subject, userId, gradedBy, payload, source = "manual" }) {
+  if (!payload || typeof payload !== "object") throw Object.assign(new Error("成绩数据格式不正确"), { status: 400 });
+  const before = db.prepare("SELECT score, absent FROM exam_scores WHERE exam_id=? AND subject_id=? AND user_id=?").get(examId, subject.id, userId);
   const absent = payload.absent ? 1 : 0;
   const teacherComment = str(payload.teacherComment).trim().slice(0, 500);
   const template = safeJson(subject.questions_json, []);
@@ -644,6 +762,10 @@ function normalizeAndSaveScore({ examId, subject, userId, gradedBy, payload }) {
   `).run(examId, subject.id, userId, score, absent, JSON.stringify(items), teacherComment, gradedBy, now, now);
 
   syncMistakes(userId, examId, subject.id, items, !!absent);
+  logScoreChange({
+    examId, subjectId: subject.id, userId, action: "save", source,
+    before: before || null, after: { score, absent }, actorId: gradedBy,
+  });
   return { subjectId: subject.id, score, absent: !!absent, items, teacherComment };
 }
 
@@ -906,11 +1028,16 @@ r.get("/me", (req, res) => {
     trends.push({
       examId: ex.id,
       title: ex.title,
+      examType: ex.exam_type || "other",
+      examTypeLabel: examTypeLabel(ex.exam_type),
+      period: ex.period || "",
+      periodLabel: periodLabel(ex.period),
       term: ex.term,
       examDate: ex.exam_date,
       score: mine.totalScore,
       fullScore: agg.fullTotal,
       avgScore: agg.summary.avgTotal,
+      avgRate: agg.fullTotal > 0 ? round1((agg.summary.avgTotal / agg.fullTotal) * 100) : 0,
       rate,
       grade: calcGrade(agg.fullTotal > 0 ? mine.totalScore / agg.fullTotal : 0),
       rank: ex.show_rank || u.role === "admin" ? rank : null,
@@ -928,7 +1055,27 @@ r.get("/me", (req, res) => {
     JOIN exams e ON e.id = m.exam_id
     WHERE m.user_id=? AND m.mastered=0 AND (e.status='published' OR ?=1)
   `).get(u.id, u.role === "admin" ? 1 : 0).c;
-  const avgRate = trends.length ? round1(trends.reduce((s, t) => s + t.rate, 0) / trends.length) : 0;
+  // 模拟考只是练手，不计入平均得分率
+  const counted = trends.filter((t) => !TREND_EXCLUDED_TYPES.has(t.examType));
+  const avgRate = counted.length ? round1(counted.reduce((s, t) => s + t.rate, 0) / counted.length) : 0;
+
+  // 分类型统计：场次、均分率、最近一次、较上一次的变化
+  const byType = EXAM_TYPES.map((t) => {
+    const list = trends.filter((x) => x.examType === t.key);
+    if (!list.length) return null;
+    const last = list[list.length - 1];
+    const prev = list.length > 1 ? list[list.length - 2] : null;
+    return {
+      examType: t.key,
+      label: t.label,
+      count: list.length,
+      avgRate: round1(list.reduce((s, x) => s + x.rate, 0) / list.length),
+      bestRate: Math.max(...list.map((x) => x.rate)),
+      latestRate: last.rate,
+      latestTitle: last.title,
+      delta: prev ? round1(last.rate - prev.rate) : null,
+    };
+  }).filter(Boolean);
 
   res.json({
     user: examUserDto(u),
@@ -938,21 +1085,34 @@ r.get("/me", (req, res) => {
       mistakeTotal,
       mistakePending,
     },
+    byType,
     trends,
   });
 });
 
 r.get("/list", (req, res) => {
   const isAdmin = req.user.role === "admin";
+  const typeFilter = str(req.query.type).trim();
+  if (typeFilter && !isExamType(typeFilter)) return res.status(400).json({ error: "考试类型无效" });
   const rows = db.prepare(
     isAdmin ? "SELECT * FROM exams ORDER BY exam_date DESC, id DESC" : "SELECT * FROM exams WHERE status='published' ORDER BY exam_date DESC, id DESC",
   ).all();
 
-  const exams = rows.map((ex) => {
+  const typeCounts = Object.fromEntries(EXAM_TYPES.map((t) => [t.key, 0]));
+  for (const ex of rows) typeCounts[ex.exam_type || "other"] = (typeCounts[ex.exam_type || "other"] || 0) + 1;
+
+  const myPaperCounts = new Map(
+    db.prepare("SELECT exam_id, COUNT(*) c FROM exam_paper_pages WHERE user_id=? GROUP BY exam_id").all(req.user.id).map((x) => [x.exam_id, x.c]),
+  );
+  const allPaperCounts = isAdmin
+    ? new Map(db.prepare("SELECT exam_id, COUNT(*) c FROM exam_paper_pages GROUP BY exam_id").all().map((x) => [x.exam_id, x.c]))
+    : myPaperCounts;
+
+  const exams = rows.filter((ex) => !typeFilter || ex.exam_type === typeFilter).map((ex) => {
     const agg = computeExamAggregates(ex.id);
     const mine = agg.byUser.get(req.user.id);
-    const myPapers = db.prepare("SELECT COUNT(*) c FROM exam_paper_pages WHERE exam_id=? AND user_id=?").get(ex.id, req.user.id).c;
-    const totalPapers = isAdmin ? db.prepare("SELECT COUNT(*) c FROM exam_paper_pages WHERE exam_id=?").get(ex.id).c : myPapers;
+    const myPapers = myPaperCounts.get(ex.id) || 0;
+    const totalPapers = allPaperCounts.get(ex.id) || 0;
     let mySummary = null;
     if (mine && mine.hasAny) {
       const rate = agg.fullTotal > 0 ? mine.totalScore / agg.fullTotal : 0;
@@ -966,31 +1126,23 @@ r.get("/list", (req, res) => {
         beatPct: rk.beatPct,
       };
     }
-    return {
-      id: ex.id,
-      title: ex.title,
-      term: ex.term,
-      examDate: ex.exam_date,
-      description: ex.description,
-      status: ex.status,
-      showRank: !!ex.show_rank,
+    return examDto(ex, {
       fullScore: agg.fullTotal,
       subjects: agg.subjects.map(subjectDto),
       totalParticipants: agg.summary.totalParticipants,
       avgTotal: agg.summary.avgTotal,
+      passRate: agg.summary.passRate,
       paperCount: totalPapers,
       myPaperCount: myPapers,
       mine: mySummary,
-      createdAt: ex.created_at,
-      updatedAt: ex.updated_at,
-    };
+    });
   });
 
-  res.json({ exams });
+  res.json({ exams, examTypes: EXAM_TYPES, typeCounts });
 });
 
 r.get("/exams/:examId/report", (req, res) => {
-  const examId = Number(req.params.examId);
+  const examId = toId(req.params.examId);
   const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
   if (!ex) return res.status(404).json({ error: "考试不存在" });
 
@@ -1151,17 +1303,29 @@ r.get("/exams/:examId/report", (req, res) => {
     summaryText = `本次总分 ${mineOverview.totalScore}/${agg.fullTotal}（${mineOverview.grade}），${gapStr}，超越 ${mineOverview.beatPct}% 参考成员${weakPart}。`;
   }
 
+  // 同类型历次对比（如“近 8 次周考”），只看已发布的、日期不晚于本场的
+  const sameType = db.prepare(`
+    SELECT * FROM exams WHERE exam_type=? AND (status='published' OR id=?) AND (exam_date < ? OR (exam_date = ? AND id <= ?))
+    ORDER BY exam_date DESC, id DESC LIMIT 8
+  `).all(ex.exam_type || "other", ex.id, ex.exam_date, ex.exam_date, ex.id).reverse();
+  const typeHistory = sameType.map((e) => {
+    const a = e.id === ex.id ? agg : computeExamAggregates(e.id);
+    const m = a.byUser.get(target.id);
+    const has = !!(m && m.hasAny && !m.absentAll);
+    return {
+      examId: e.id,
+      title: e.title,
+      examDate: e.exam_date,
+      periodLabel: periodLabel(e.period),
+      rate: has && a.fullTotal > 0 ? round1((m.totalScore / a.fullTotal) * 100) : null,
+      avgRate: a.fullTotal > 0 ? round1((a.summary.avgTotal / a.fullTotal) * 100) : 0,
+      current: e.id === ex.id,
+    };
+  });
+
   res.json({
-    exam: {
-      id: ex.id,
-      title: ex.title,
-      term: ex.term,
-      examDate: ex.exam_date,
-      description: ex.description,
-      status: ex.status,
-      showRank: !!ex.show_rank,
-      fullScore: agg.fullTotal,
-    },
+    exam: examDto(ex, { fullScore: agg.fullTotal }),
+    typeHistory,
     targetUser: {
       id: target.id,
       username: target.username,
@@ -1217,13 +1381,19 @@ r.get("/mistakes", (req, res) => {
   if (!isAdmin) conds.push("e.status = 'published'");
   if (examId) { conds.push("m.exam_id = ?"); params.push(examId); }
   if (subject) { conds.push("s.name = ?"); params.push(subject); }
+  const typeFilter = str(req.query.type).trim();
+  if (typeFilter) {
+    if (!isExamType(typeFilter)) return res.status(400).json({ error: "考试类型无效" });
+    conds.push("e.exam_type = ?");
+    params.push(typeFilter);
+  }
   if (masteredParam === "0" || masteredParam === "1") {
     conds.push("m.mastered = ?");
     params.push(Number(masteredParam));
   }
 
   const rows = db.prepare(`
-    SELECT m.*, e.title AS exam_title, e.exam_date, s.name AS subject_name
+    SELECT m.*, e.title AS exam_title, e.exam_date, e.exam_type, s.name AS subject_name
     FROM exam_mistakes m
     JOIN exams e ON e.id = m.exam_id
     JOIN exam_subjects s ON s.id = m.subject_id
@@ -1248,6 +1418,8 @@ r.get("/mistakes", (req, res) => {
     examId: m.exam_id,
     examTitle: m.exam_title,
     examDate: m.exam_date,
+    examType: m.exam_type || "other",
+    examTypeLabel: examTypeLabel(m.exam_type),
     subjectId: m.subject_id,
     subjectName: m.subject_name,
     questionNo: m.question_no,
@@ -1709,6 +1881,7 @@ r.post("/admin/ai-grade", async (req, res) => {
         subject: sub,
         userId: finalTarget.id,
         gradedBy: req.user.id,
+        source: "ai",
         payload: {
           score: grading.score,
           absent: false,
@@ -1855,6 +2028,7 @@ r.post("/admin/smart-scan-grade", async (req, res) => {
           subject: sub,
           userId: finalTarget.id,
           gradedBy: req.user.id,
+          source: "scan",
           payload: {
             score: grading.score,
             absent: false,
@@ -2104,6 +2278,7 @@ r.post("/admin/ai-grade/confirm", (req, res) => {
       subject: sub,
       userId: targetUser.id,
       gradedBy: req.user.id,
+      source: "ai",
       payload: {
         score: gradingIn.score,
         absent: false,
@@ -2148,150 +2323,166 @@ r.post("/admin/ai-grade/discard", (req, res) => {
 });
 
 // ---- 考试管理 ----
-r.post("/admin/exams", (req, res) => {
-  const title = str(req.body.title).trim();
-  const term = str(req.body.term).trim().slice(0, 40);
-  const examDate = str(req.body.examDate).trim().slice(0, 20) || new Date().toISOString().slice(0, 10);
-  const description = str(req.body.description).trim().slice(0, 500);
-  const status = ALLOWED_STATUS.has(str(req.body.status)) ? str(req.body.status) : "draft";
-  const showRank = req.body.showRank === false ? 0 : 1;
-  const subjectsIn = Array.isArray(req.body.subjects) ? req.body.subjects : [];
+const insSubSql = `
+  INSERT INTO exam_subjects (exam_id, name, full_score, pass_score, excellent_score, questions_json, sort_order)
+  VALUES (?,?,?,?,?,?,?)
+`;
 
-  if (title.length < 2 || title.length > 100) return res.status(400).json({ error: "考试名称需为 2–100 字" });
-  if (!subjectsIn.length || subjectsIn.length > 20) return res.status(400).json({ error: "请至少配置 1 个科目（最多 20 个）" });
+function adminExamPayload(examId) {
+  const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
+  const subs = db.prepare("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY sort_order ASC, id ASC").all(examId);
+  return examDto(ex, {
+    subjects: subs.map(subjectDto),
+    fullScore: round1(subs.reduce((s, x) => s + x.full_score, 0)),
+  });
+}
 
-  const subjectsClean = [];
-  for (let i = 0; i < subjectsIn.length; i++) {
-    const s = subjectsIn[i];
-    const name = str(s?.name).trim().slice(0, 40);
-    if (!name) return res.status(400).json({ error: `第 ${i + 1} 个科目名称不能为空` });
-    const fullScore = Math.max(1, Math.min(1000, round1(num(s?.fullScore, 100))));
-    const passScore = Math.max(0, Math.min(fullScore, round1(num(s?.passScore, round1(fullScore * 0.6)))));
-    const excellentScore = Math.max(passScore, Math.min(fullScore, round1(num(s?.excellentScore, round1(fullScore * 0.85)))));
-    const questions = parseQuestions(s?.questions, fullScore);
-    subjectsClean.push({ name, fullScore, passScore, excellentScore, questions, sortOrder: i });
-  }
-
-  const now = Date.now();
-  let examId = 0;
+/** 在事务里跑 fn；任何异常回滚并按 status 返回 4xx */
+function inTx(fn) {
   db.exec("BEGIN");
   try {
-    examId = Number(db.prepare(`
-      INSERT INTO exams (title, term, exam_date, description, status, show_rank, created_by, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?)
-    `).run(title, term, examDate, description, status, showRank, req.user.id, now, now).lastInsertRowid);
-
-    const insSub = db.prepare(`
-      INSERT INTO exam_subjects (exam_id, name, full_score, pass_score, excellent_score, questions_json, sort_order)
-      VALUES (?,?,?,?,?,?,?)
-    `);
-    for (const sc of subjectsClean) {
-      insSub.run(examId, sc.name, sc.fullScore, sc.passScore, sc.excellentScore, JSON.stringify(sc.questions), sc.sortOrder);
-    }
+    const out = fn();
     db.exec("COMMIT");
+    return out;
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
   }
+}
 
-  const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
-  const subs = db.prepare("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY sort_order ASC, id ASC").all(examId);
-  res.status(201).json({
-    exam: {
-      id: ex.id, title: ex.title, term: ex.term, examDate: ex.exam_date, description: ex.description,
-      status: ex.status, showRank: !!ex.show_rank, subjects: subs.map(subjectDto),
-      fullScore: round1(subs.reduce((s, x) => s + x.full_score, 0)),
-      createdAt: ex.created_at, updatedAt: ex.updated_at,
-    },
+r.get("/admin/exam-types", (_req, res) => {
+  res.json({ examTypes: EXAM_TYPES });
+});
+
+r.post("/admin/exams", (req, res) => {
+  let meta, subjectsClean;
+  try {
+    meta = cleanExamMeta(req.body || {}, null);
+    subjectsClean = cleanSubjects(req.body?.subjects);
+  } catch (e) {
+    return sendErr(res, e, "新建考试失败");
+  }
+  const warnings = periodWarnings(meta);
+  const now = Date.now();
+  const examId = inTx(() => {
+    const id = Number(db.prepare(`
+      INSERT INTO exams (title, exam_type, period, term, exam_date, description, status, show_rank, version, created_by, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,1,?,?,?)
+    `).run(meta.title, meta.examType, meta.period, meta.term, meta.examDate, meta.description, meta.status, meta.showRank, req.user.id, now, now).lastInsertRowid);
+    const insSub = db.prepare(insSubSql);
+    for (const sc of subjectsClean) {
+      insSub.run(id, sc.name, sc.fullScore, sc.passScore, sc.excellentScore, JSON.stringify(sc.questions), sc.sortOrder);
+    }
+    return id;
   });
+  res.status(201).json({ exam: adminExamPayload(examId), warnings });
 });
 
 r.patch("/admin/exams/:examId", (req, res) => {
-  const examId = Number(req.params.examId);
+  const examId = toId(req.params.examId);
   const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
   if (!ex) return res.status(404).json({ error: "考试不存在" });
 
-  const title = req.body.title !== undefined ? str(req.body.title).trim() : ex.title;
-  const term = req.body.term !== undefined ? str(req.body.term).trim().slice(0, 40) : ex.term;
-  const examDate = req.body.examDate !== undefined ? str(req.body.examDate).trim().slice(0, 20) : ex.exam_date;
-  const description = req.body.description !== undefined ? str(req.body.description).trim().slice(0, 500) : ex.description;
-  const status = req.body.status !== undefined
-    ? (ALLOWED_STATUS.has(str(req.body.status)) ? str(req.body.status) : ex.status)
-    : ex.status;
-  const showRank = req.body.showRank !== undefined ? (req.body.showRank ? 1 : 0) : ex.show_rank;
+  // 乐观锁：客户端带上读取时的 version，期间被别人改过就返回 409，避免两个管理员互相覆盖
+  if (req.body?.version !== undefined && Number(req.body.version) !== (ex.version || 1)) {
+    return res.status(409).json({ error: "这场考试刚被其他人修改过，请刷新后再保存", conflict: true, exam: adminExamPayload(examId) });
+  }
 
-  if (title.length < 2 || title.length > 100) return res.status(400).json({ error: "考试名称需为 2–100 字" });
-
-  let removedFiles = [];
-  const now = Date.now();
-  db.exec("BEGIN");
+  let meta, subjectsClean = null;
   try {
-    db.prepare(`
-      UPDATE exams SET title=?, term=?, exam_date=?, description=?, status=?, show_rank=?, updated_at=? WHERE id=?
-    `).run(title, term, examDate, description, status, showRank, now, examId);
+    meta = cleanExamMeta(req.body || {}, ex);
+    if (Array.isArray(req.body?.subjects)) subjectsClean = cleanSubjects(req.body.subjects);
+  } catch (e) {
+    return sendErr(res, e, "更新考试失败");
+  }
 
-    if (Array.isArray(req.body.subjects)) {
-      if (!req.body.subjects.length || req.body.subjects.length > 20) {
-        throw new Error("科目数量需在 1–20 之间");
-      }
-      const existingIds = new Set(db.prepare("SELECT id FROM exam_subjects WHERE exam_id=?").all(examId).map((x) => x.id));
-      const keptIds = new Set();
+  const removedFiles = [];
+  const now = Date.now();
+  try {
+    inTx(() => {
+      db.prepare(`
+        UPDATE exams SET title=?, exam_type=?, period=?, term=?, exam_date=?, description=?, status=?, show_rank=?,
+          version=version+1, updated_at=? WHERE id=?
+      `).run(meta.title, meta.examType, meta.period, meta.term, meta.examDate, meta.description, meta.status, meta.showRank, now, examId);
 
-      const updSub = db.prepare(`
-        UPDATE exam_subjects SET name=?, full_score=?, pass_score=?, excellent_score=?, questions_json=?, sort_order=?
-        WHERE id=? AND exam_id=?
-      `);
-      const insSub = db.prepare(`
-        INSERT INTO exam_subjects (exam_id, name, full_score, pass_score, excellent_score, questions_json, sort_order)
-        VALUES (?,?,?,?,?,?,?)
-      `);
-
-      req.body.subjects.forEach((s, i) => {
-        const name = str(s?.name).trim().slice(0, 40);
-        if (!name) throw new Error(`第 ${i + 1} 个科目名称不能为空`);
-        const fullScore = Math.max(1, Math.min(1000, round1(num(s?.fullScore, 100))));
-        const passScore = Math.max(0, Math.min(fullScore, round1(num(s?.passScore, round1(fullScore * 0.6)))));
-        const excellentScore = Math.max(passScore, Math.min(fullScore, round1(num(s?.excellentScore, round1(fullScore * 0.85)))));
-        const questions = parseQuestions(s?.questions, fullScore);
-        const sid = Number(s?.id);
-        if (sid && existingIds.has(sid)) {
-          keptIds.add(sid);
-          updSub.run(name, fullScore, passScore, excellentScore, JSON.stringify(questions), i, sid, examId);
-        } else {
-          const newId = Number(insSub.run(examId, name, fullScore, passScore, excellentScore, JSON.stringify(questions), i).lastInsertRowid);
-          keptIds.add(newId);
+      if (subjectsClean) {
+        const existingIds = new Set(db.prepare("SELECT id FROM exam_subjects WHERE exam_id=?").all(examId).map((x) => x.id));
+        const keptIds = new Set();
+        const updSub = db.prepare(`
+          UPDATE exam_subjects SET name=?, full_score=?, pass_score=?, excellent_score=?, questions_json=?, sort_order=?
+          WHERE id=? AND exam_id=?
+        `);
+        const insSub = db.prepare(insSubSql);
+        for (const sc of subjectsClean) {
+          const qJson = JSON.stringify(sc.questions);
+          if (sc.id && existingIds.has(sc.id)) {
+            keptIds.add(sc.id);
+            updSub.run(sc.name, sc.fullScore, sc.passScore, sc.excellentScore, qJson, sc.sortOrder, sc.id, examId);
+          } else {
+            keptIds.add(Number(insSub.run(examId, sc.name, sc.fullScore, sc.passScore, sc.excellentScore, qJson, sc.sortOrder).lastInsertRowid));
+          }
         }
-      });
-
-      for (const oldId of existingIds) {
-        if (!keptIds.has(oldId)) {
+        for (const oldId of existingIds) {
+          if (keptIds.has(oldId)) continue;
           removedFiles.push(...db.prepare("SELECT file_name FROM exam_paper_pages WHERE subject_id=?").all(oldId));
           db.prepare("DELETE FROM exam_subjects WHERE id=? AND exam_id=?").run(oldId, examId);
         }
+        // 满分调低后，已录成绩不能超过新满分
+        db.prepare(`
+          UPDATE exam_scores SET score = (SELECT full_score FROM exam_subjects s WHERE s.id = exam_scores.subject_id)
+          WHERE exam_id=? AND score > (SELECT full_score FROM exam_subjects s WHERE s.id = exam_scores.subject_id)
+        `).run(examId);
       }
-    }
-    db.exec("COMMIT");
+    });
   } catch (e) {
-    db.exec("ROLLBACK");
-    return res.status(400).json({ error: e.message || "更新考试失败" });
+    return sendErr(res, e, "更新考试失败");
   }
 
   unlinkPaperFiles(removedFiles);
-  const updated = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
+  res.json({ exam: adminExamPayload(examId), warnings: periodWarnings(meta, examId) });
+});
+
+/** 复制为下一期：沿用科目与题目配置，日期顺延一个周期，默认存为草稿，成绩与试卷不复制 */
+r.post("/admin/exams/:examId/clone", (req, res) => {
+  const examId = toId(req.params.examId);
+  const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
+  if (!ex) return res.status(404).json({ error: "考试不存在" });
+  const type = ex.exam_type || "other";
+  const examDate = str(req.body?.examDate).trim() || nextPeriodDate(type, ex.exam_date);
+  const nextPeriod = periodLabel(periodKey(type, examDate));
+  const defaultTitle = nextPeriod ? `${nextPeriod} ${examTypeLabel(type)}` : `${ex.title}（副本）`;
+  let meta;
+  try {
+    meta = cleanExamMeta({
+      title: str(req.body?.title).trim() || defaultTitle.slice(0, 100),
+      examType: type,
+      examDate,
+      term: ex.term,
+      description: ex.description,
+      status: "draft",
+      showRank: !!ex.show_rank,
+    }, null);
+  } catch (e) {
+    return sendErr(res, e, "复制考试失败");
+  }
   const subs = db.prepare("SELECT * FROM exam_subjects WHERE exam_id=? ORDER BY sort_order ASC, id ASC").all(examId);
-  res.json({
-    exam: {
-      id: updated.id, title: updated.title, term: updated.term, examDate: updated.exam_date,
-      description: updated.description, status: updated.status, showRank: !!updated.show_rank,
-      subjects: subs.map(subjectDto),
-      fullScore: round1(subs.reduce((s, x) => s + x.full_score, 0)),
-      createdAt: updated.created_at, updatedAt: updated.updated_at,
-    },
+  const now = Date.now();
+  const newId = inTx(() => {
+    const id = Number(db.prepare(`
+      INSERT INTO exams (title, exam_type, period, term, exam_date, description, status, show_rank, version, created_by, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,1,?,?,?)
+    `).run(meta.title, meta.examType, meta.period, meta.term, meta.examDate, meta.description, "draft", meta.showRank, req.user.id, now, now).lastInsertRowid);
+    const insSub = db.prepare(insSubSql);
+    for (const sub of subs) {
+      insSub.run(id, sub.name, sub.full_score, sub.pass_score, sub.excellent_score, sub.questions_json, sub.sort_order);
+    }
+    return id;
   });
+  res.status(201).json({ exam: adminExamPayload(newId), warnings: periodWarnings(meta, newId) });
 });
 
 r.delete("/admin/exams/:examId", (req, res) => {
-  const examId = Number(req.params.examId);
+  const examId = toId(req.params.examId);
   const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
   if (!ex) return res.status(404).json({ error: "考试不存在" });
 
@@ -2301,8 +2492,43 @@ r.delete("/admin/exams/:examId", (req, res) => {
   res.json({ ok: true });
 });
 
+/** 成绩变更记录：谁在什么时候把谁的哪科从几分改成几分 */
+r.get("/admin/exams/:examId/logs", (req, res) => {
+  const examId = toId(req.params.examId);
+  if (!db.prepare("SELECT 1 FROM exams WHERE id=?").get(examId)) return res.status(404).json({ error: "考试不存在" });
+  const userId = toId(req.query.userId);
+  const rows = db.prepare(`
+    SELECT l.*, s.name AS subject_name, u.display_name, u.username, u.exam_no,
+           a.display_name AS actor_display, a.username AS actor_username
+    FROM exam_score_logs l
+    LEFT JOIN exam_subjects s ON s.id = l.subject_id
+    JOIN users u ON u.id = l.user_id
+    LEFT JOIN users a ON a.id = l.actor_id
+    WHERE l.exam_id = ? ${userId ? "AND l.user_id = ?" : ""}
+    ORDER BY l.id DESC LIMIT 200
+  `).all(...(userId ? [examId, userId] : [examId]));
+  res.json({
+    logs: rows.map((l) => ({
+      id: l.id,
+      action: l.action,
+      source: l.source,
+      subjectId: l.subject_id,
+      subjectName: l.subject_name || "",
+      userId: l.user_id,
+      userName: l.display_name || l.username,
+      examNo: l.exam_no || "",
+      oldScore: l.old_score,
+      newScore: l.new_score,
+      oldAbsent: l.old_absent === null ? null : !!l.old_absent,
+      newAbsent: l.new_absent === null ? null : !!l.new_absent,
+      actorName: l.actor_display || l.actor_username || "",
+      createdAt: l.created_at,
+    })),
+  });
+});
+
 r.get("/admin/exams/:examId/overview", (req, res) => {
-  const examId = Number(req.params.examId);
+  const examId = toId(req.params.examId);
   const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
   if (!ex) return res.status(404).json({ error: "考试不存在" });
 
@@ -2343,10 +2569,7 @@ r.get("/admin/exams/:examId/overview", (req, res) => {
     .map((u) => ({ id: u.id, username: u.username, displayName: u.display_name || "", examNo: u.exam_no || "", department: u.department || "" }));
 
   res.json({
-    exam: {
-      id: ex.id, title: ex.title, term: ex.term, examDate: ex.exam_date,
-      description: ex.description, status: ex.status, showRank: !!ex.show_rank, fullScore: agg.fullTotal,
-    },
+    exam: examDto(ex, { fullScore: agg.fullTotal }),
     summary: agg.summary,
     subjects: agg.subjects.map((s) => {
       const st = agg.subjectStats.get(s.id);
@@ -2365,7 +2588,7 @@ r.get("/admin/exams/:examId/overview", (req, res) => {
 
 // ---- 成绩提交与批量录分 ----
 r.put("/admin/exams/:examId/scores", (req, res) => {
-  const examId = Number(req.params.examId);
+  const examId = toId(req.params.examId);
   const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
   if (!ex) return res.status(404).json({ error: "考试不存在" });
 
@@ -2386,7 +2609,7 @@ r.put("/admin/exams/:examId/scores", (req, res) => {
     for (const item of entries) {
       const sub = subMap.get(Number(item.subjectId));
       if (!sub) throw new Error(`科目 ${item.subjectId} 不属于本场考试`);
-      saved.push(normalizeAndSaveScore({ examId, subject: sub, userId: target.id, gradedBy: req.user.id, payload: item }));
+      saved.push(normalizeAndSaveScore({ examId, subject: sub, userId: target.id, gradedBy: req.user.id, payload: item, source: "manual" }));
     }
     db.exec("COMMIT");
   } catch (e) {
@@ -2398,7 +2621,7 @@ r.put("/admin/exams/:examId/scores", (req, res) => {
 });
 
 r.post("/admin/exams/:examId/scores/batch", (req, res) => {
-  const examId = Number(req.params.examId);
+  const examId = toId(req.params.examId);
   const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
   if (!ex) return res.status(404).json({ error: "考试不存在" });
 
@@ -2416,7 +2639,7 @@ r.post("/admin/exams/:examId/scores/batch", (req, res) => {
       if (!target) { errors.push({ index: idx, error: "未找到考生" }); return; }
       const sub = subMap.get(Number(rec?.subjectId));
       if (!sub) { errors.push({ index: idx, error: "科目不存在" }); return; }
-      normalizeAndSaveScore({ examId, subject: sub, userId: target.id, gradedBy: req.user.id, payload: rec });
+      normalizeAndSaveScore({ examId, subject: sub, userId: target.id, gradedBy: req.user.id, payload: rec, source: "batch" });
       saved++;
     });
     db.exec("COMMIT");
@@ -2429,22 +2652,31 @@ r.post("/admin/exams/:examId/scores/batch", (req, res) => {
 });
 
 r.delete("/admin/exams/:examId/scores/:userId", (req, res) => {
-  const examId = Number(req.params.examId);
-  const userId = Number(req.params.userId);
-  db.prepare("DELETE FROM exam_scores WHERE exam_id=? AND user_id=?").run(examId, userId);
-  db.prepare("DELETE FROM exam_mistakes WHERE exam_id=? AND user_id=?").run(examId, userId);
-  if (req.query.includePapers === "1") {
-    const files = db.prepare("SELECT file_name FROM exam_paper_pages WHERE exam_id=? AND user_id=?").all(examId, userId);
-    db.prepare("DELETE FROM exam_paper_pages WHERE exam_id=? AND user_id=?").run(examId, userId);
-    unlinkPaperFiles(files);
-  }
+  const examId = toId(req.params.examId);
+  const userId = toId(req.params.userId);
+  if (!db.prepare("SELECT 1 FROM exams WHERE id=?").get(examId)) return res.status(404).json({ error: "考试不存在" });
+  if (!userId || !getUser(userId)) return res.status(404).json({ error: "考生不存在" });
+  let files = [];
+  inTx(() => {
+    const before = db.prepare("SELECT subject_id, score, absent FROM exam_scores WHERE exam_id=? AND user_id=?").all(examId, userId);
+    db.prepare("DELETE FROM exam_scores WHERE exam_id=? AND user_id=?").run(examId, userId);
+    db.prepare("DELETE FROM exam_mistakes WHERE exam_id=? AND user_id=?").run(examId, userId);
+    for (const b of before) {
+      logScoreChange({ examId, subjectId: b.subject_id, userId, action: "delete", source: "manual", before: b, after: null, actorId: req.user.id });
+    }
+    if (req.query.includePapers === "1") {
+      files = db.prepare("SELECT file_name FROM exam_paper_pages WHERE exam_id=? AND user_id=?").all(examId, userId);
+      db.prepare("DELETE FROM exam_paper_pages WHERE exam_id=? AND user_id=?").run(examId, userId);
+    }
+  });
+  unlinkPaperFiles(files);
   res.json({ ok: true });
 });
 
 // ---- 扫描试卷上传与批改 ----
 r.post("/admin/papers", (req, res) => {
-  const examId = Number(req.body.examId);
-  const subjectId = Number(req.body.subjectId);
+  const examId = toId(req.body.examId);
+  const subjectId = toId(req.body.subjectId);
   const ex = db.prepare("SELECT * FROM exams WHERE id=?").get(examId);
   if (!ex) return res.status(404).json({ error: "考试不存在" });
   const sub = db.prepare("SELECT * FROM exam_subjects WHERE id=? AND exam_id=?").get(subjectId, examId);
@@ -2475,13 +2707,20 @@ r.post("/admin/papers", (req, res) => {
   const relName = `${subDir}/${crypto.randomUUID()}.${decoded.ext}`;
   fs.writeFileSync(path.join(EXAM_UPLOAD_DIR, relName), decoded.buf);
 
-  const id = Number(db.prepare(`
-    INSERT INTO exam_paper_pages (exam_id, subject_id, user_id, page_no, file_name, mime_type, width, height, size_bytes, filter_mode, annotations_json, uploaded_by, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-  `).run(
-    examId, subjectId, target.id, pageNo, relName, decoded.mime,
-    width, height, decoded.buf.length, filterMode, JSON.stringify(annotations), req.user.id, Date.now(),
-  ).lastInsertRowid);
+  let id;
+  try {
+    id = Number(db.prepare(`
+      INSERT INTO exam_paper_pages (exam_id, subject_id, user_id, page_no, file_name, mime_type, width, height, size_bytes, filter_mode, annotations_json, uploaded_by, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(
+      examId, subjectId, target.id, pageNo, relName, decoded.mime,
+      width, height, decoded.buf.length, filterMode, JSON.stringify(annotations), req.user.id, Date.now(),
+    ).lastInsertRowid);
+  } catch (e) {
+    // 落库失败时别留下孤儿文件
+    unlinkPaperFiles([{ file_name: relName }]);
+    throw e;
+  }
 
   const row = db.prepare("SELECT * FROM exam_paper_pages WHERE id=?").get(id);
   res.status(201).json({ page: paperDto(row) });

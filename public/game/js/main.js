@@ -7,6 +7,8 @@ import { GameAudio } from "./audio.js";
 import { GameWorld } from "./world.js";
 import { UI } from "./ui.js";
 import { Minimap } from "./minimap.js";
+import { Shop } from "./shop.js";
+import { COSMETIC_BY_ID } from "./cosmetics.js";
 import {
   TICK_DT,
   SNAPSHOT_DT,
@@ -173,6 +175,16 @@ class Game {
     this._frame = this._frame.bind(this);
     this._bind();
     this._initWorld();
+    this.account = null;
+    this.lastReward = null;
+    this.seatMeta = [null, null];
+    // GoutouStdio 账号 + 金币商店：和 WebSocket 同源，浏览器自动带上登录 cookie
+    this.shop = new Shop({
+      toast: (m) => this.ui.toast(m, 2600),
+      onAccount: (user) => this._onAccount(user),
+      onLoadout: (lo, changed) => this._applyLoadout(lo, changed),
+    });
+    this.shop.load();
     this._bindNet();
     this._startLoop();
     this._connect();
@@ -294,6 +306,13 @@ class Game {
     });
     this.net.on("snapshot", (msg) => this._onSnapshot(msg));
     this.net.on("ended", (msg) => this._onEnded(msg));
+    // 对局结算（服务器发金币）：先记下，结算面板出现时一起展示
+    this.net.on("reward", (msg) => {
+      this.lastReward = msg;
+      this.shop.applyReward(msg);
+      if (this.resultsOpen) this.ui.setReward(this._rewardText(msg));
+    });
+    this.net.on("loadout", (msg) => { if (msg.loadout) this._applyLoadout(msg.loadout, false); });
     this.net.on("toast", (msg) => {
       if (msg.message) this.ui.toast(msg.message, 3800);
     });
@@ -331,6 +350,9 @@ class Game {
     if (msg.name) this.name = msg.name;
     this.lastSentName = msg.name || this.name;
     this.ui.setName(this.name);
+    // 握手结果是身份的最终依据（服务器按 cookie 认人）；名字输入框随之锁定
+    this.ui.setNameLocked(!!msg.account, msg.name || "");
+    if (msg.loadout) this._applyLoadout(msg.loadout, false);
     this.ui.setOnline(true);
     this.audio.init();
     if (msg.resumed) {
@@ -406,7 +428,30 @@ class Game {
     attempt();
   }
 
+  _onAccount(user) {
+    this.account = user;
+    this.ui.setNameLocked(!!user, user ? (user.displayName || user.username) : "");
+    if (user) this.ui.setName((user.displayName || user.username).slice(0, 12));
+  }
+
+  _applyLoadout(lo, changed) {
+    if (!lo) return;
+    const ch = COSMETIC_BY_ID.get(lo.crosshair);
+    this.ui.setCrosshairColor(ch?.color || "#ffffff");
+    this.world?.setWeaponSkin(COSMETIC_BY_ID.get(lo.skin) || null);
+    if (changed && this.net.isOpen()) this.net.send({ t: "loadout" });
+  }
+
+  _rewardText(r) {
+    if (!r) return "";
+    if (r.tooShort) return "对局太短（不足 45 秒），本局不发金币";
+    const parts = (r.breakdown || []).filter((b) => b.coins).map((b) => `${b.label} +${b.coins}`).join(" · ");
+    if (r.capped && !r.coins) return "今日对局金币已达上限，明天再来";
+    return `+${r.coins} 金币${parts ? "（" + parts + "）" : ""}${r.capped ? " · 已达今日上限" : ""} · 余额 ${r.balance}`;
+  }
+
   _syncName() {
+    if (this.account) return; // 账号玩家用账号昵称
     const raw = this.ui.getName();
     const name = (raw || "玩家").slice(0, 12);
     this.name = name;
@@ -450,6 +495,11 @@ class Game {
     this.roomInfo = msg;
     this.mySlot = msg.youSlot ?? this.mySlot ?? 0;
     this._updateNames(msg);
+    for (const seat of msg.seats || []) {
+      if (!seat) continue;
+      this.seatMeta[seat.slot] = { title: seat.title || "", account: !!seat.account };
+      if (seat.slot !== this.mySlot) this.world?.setRemoteOutfit(seat.slot, COSMETIC_BY_ID.get(seat.outfit) || null);
+    }
     if (msg.state === "waiting") {
       this._clearEndSequence();
       this.mode = "room";
@@ -500,6 +550,7 @@ class Game {
 
   _onStart(msg) {
     this._clearEndSequence();
+    this.lastReward = null;
     this.matchStats = { shots: 0, hits: 0, heads: 0, dmg: 0 };
     this._ensureGameView(true);
     this.gameState = "countdown";
@@ -1104,6 +1155,9 @@ class Game {
       primary: { label: "再来一局", onClick: () => this._rematch() },
       secondary: { label: "返回大厅", onClick: () => this._leaveMatch() },
       dismissible: false,
+      reward: this.account
+        ? (this.lastReward ? this._rewardText(this.lastReward) : "正在结算金币…")
+        : "登录 GoutouStdio 账号后，对局可以赚金币换外观",
     });
   }
 
@@ -1494,7 +1548,7 @@ class Game {
 
   _renderScoreboard() {
     if (!this.lastSnapshot) return;
-    this.ui.setScoreboard(this.lastSnapshot.players || [], this.mySlot, this.lastSnapshot.target, this.names);
+    this.ui.setScoreboard(this.lastSnapshot.players || [], this.mySlot, this.lastSnapshot.target, this.names, this.seatMeta);
   }
 
   _sampleRemote(now) {

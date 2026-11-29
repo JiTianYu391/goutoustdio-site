@@ -56,6 +56,7 @@ export class UI {
       overlayText: $("overlay-text"),
       overlayScore: $("overlay-score"),
       overlayStats: $("overlay-stats"),
+      overlayReward: $("overlay-reward"),
       victory: $("victory"),
       victoryEyebrow: $("victory-eyebrow"),
       victoryTitle: $("victory-title"),
@@ -194,6 +195,19 @@ export class UI {
       const name = document.createElement("span");
       name.className = "seat-name";
       name.textContent = seat ? seat.name : "等待加入";
+      if (seat?.account) {
+        const v = document.createElement("span");
+        v.className = "sb-verified";
+        v.title = "GoutouStdio 账号";
+        v.textContent = "✓";
+        name.appendChild(v);
+      }
+      if (seat?.title) {
+        const t = document.createElement("span");
+        t.className = "sb-title";
+        t.textContent = seat.title;
+        name.appendChild(t);
+      }
       const tag = document.createElement("span");
       tag.className = "seat-tag";
       if (!seat) tag.textContent = "空位";
@@ -435,7 +449,7 @@ export class UI {
     this.el.qualityLabel.textContent = text || "自动";
   }
 
-  setScoreboard(players, mySlot, target, names) {
+  setScoreboard(players, mySlot, target, names, meta = []) {
     const wrap = this.el.scoreboardRows;
     wrap.replaceChildren();
     for (const p of players || []) {
@@ -450,6 +464,20 @@ export class UI {
       const label = document.createElement("span");
       label.textContent = p.slot === mySlot ? `${p.name}（你）` : p.name;
       name.appendChild(label);
+      const m = meta[p.slot];
+      if (m?.account) {
+        const v = document.createElement("span");
+        v.className = "sb-verified";
+        v.title = "GoutouStdio 账号";
+        v.textContent = "✓";
+        name.appendChild(v);
+      }
+      if (m?.title) {
+        const t = document.createElement("span");
+        t.className = "sb-title";
+        t.textContent = m.title;
+        name.appendChild(t);
+      }
       if (p.bot) {
         const bot = document.createElement("span");
         bot.className = "sb-bot";
@@ -530,7 +558,8 @@ export class UI {
     }, delay));
   }
 
-  showOverlay({ eyebrow = "", title = "", text = "", score = null, stats = null, reveal = false, primary = null, secondary = null, kind = "", dismissible = true } = {}) {
+  showOverlay({ eyebrow = "", title = "", text = "", score = null, stats = null, reveal = false, primary = null, secondary = null, kind = "", dismissible = true, reward = "" } = {}) {
+    this.setReward(reward);
     const { overlay, overlayPanel, overlayEyebrow, overlayTitle, overlayText, overlayScore, overlayStats } = this.el;
     this._clearReveal();
     overlay.classList.remove("hidden");
@@ -620,6 +649,28 @@ export class UI {
 
   setName(name) {
     this.el.nameInput.value = name || "";
+  }
+
+  /** 登录玩家的代号就是账号昵称，输入框只读 */
+  setNameLocked(locked, name) {
+    const inp = this.el.nameInput;
+    if (!inp) return;
+    inp.readOnly = !!locked;
+    inp.classList.toggle("locked", !!locked);
+    inp.title = locked ? "已登录 GoutouStdio 账号，代号使用账号昵称" : "";
+    if (locked && name) inp.value = name;
+  }
+
+  /** 结算面板里的金币一行 */
+  setReward(text) {
+    const el = this.el.overlayReward;
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("hidden", !text);
+  }
+
+  setCrosshairColor(color) {
+    this.el.crosshair?.style.setProperty("--ch-color", color || "#ffffff");
   }
 
   getName() {

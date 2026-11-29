@@ -34,7 +34,23 @@
     paperFilterSubId: 0,
     scoringSubId: 0,
     scoringUserId: 0,
+    examTypes: [],
+    typeCounts: {},
+    typeFilter: "",      // 报告 / 管理列表共用的类型筛选，"" = 全部
+    adminQuery: "",
   };
+
+  // 后端没返回类型表时的兜底（与 server/exam-types.js 保持一致）
+  var FALLBACK_TYPES = [
+    { key: "intern", label: "实习考", desc: "实习生入职或阶段考核" },
+    { key: "weekly", label: "周考", desc: "每周例行小测" },
+    { key: "monthly", label: "月考", desc: "每月综合测评" },
+    { key: "quarterly", label: "季度考", desc: "季度能力评估" },
+    { key: "probation", label: "转正考", desc: "试用期转正考核" },
+    { key: "special", label: "专项考", desc: "单一技能或项目专项" },
+    { key: "mock", label: "模拟考", desc: "练手用，不计入个人趋势" },
+    { key: "other", label: "其他", desc: "未归类的考试" },
+  ];
 
   function fail(err) {
     if (err && !err.cancelled) GS.toast(err.message || "操作失败");
@@ -50,6 +66,85 @@
     else cls += "grade-d";
     return el("span", { class: cls, text: g || "—" });
   }
+  function examTypes() { return state.examTypes.length ? state.examTypes : FALLBACK_TYPES; }
+  function typeLabelOf(key) {
+    var t = examTypes().find(function (x) { return x.key === key; });
+    return t ? t.label : "其他";
+  }
+  function typeBadge(key) {
+    return el("span", { class: "type-badge t-" + (key || "other"), text: typeLabelOf(key || "other") });
+  }
+  function statusPill(status) {
+    return status === "published"
+      ? el("span", { class: "status-pill is-pub" }, icon("check"), "已发布")
+      : el("span", { class: "status-pill is-draft" }, icon("pencil"), "草稿");
+  }
+  function examOptionText(ex) {
+    return "【" + typeLabelOf(ex.examType) + "】" + ex.title + (ex.status === "draft" ? "（草稿）" : "") + (ex.examDate ? " · " + ex.examDate : "");
+  }
+  function filteredExams() {
+    if (!state.typeFilter) return state.exams;
+    return state.exams.filter(function (e) { return e.examType === state.typeFilter; });
+  }
+  /** 带计数的类型筛选 chip；只显示有考试的类型，避免一排灰按钮 */
+  function typeChips(onChange) {
+    var counts = {};
+    state.exams.forEach(function (e) { counts[e.examType] = (counts[e.examType] || 0) + 1; });
+    var wrap = el("div", { class: "type-chips", role: "toolbar", "aria-label": "按考试类型筛选" });
+    function chip(key, text, n) {
+      var b = el("button", {
+        type: "button", class: "type-chip" + (key ? " t-" + key : ""), "aria-pressed": String(state.typeFilter === key),
+        onclick: function () {
+          state.typeFilter = key;
+          wrap.querySelectorAll(".type-chip").forEach(function (c) { c.setAttribute("aria-pressed", String(c === b)); });
+          onChange();
+        },
+      }, key ? el("i") : null, text, el("span", { class: "n", text: String(n) }));
+      return b;
+    }
+    wrap.append(chip("", "全部", state.exams.length));
+    examTypes().forEach(function (t) { if (counts[t.key]) wrap.append(chip(t.key, t.label, counts[t.key])); });
+    return wrap;
+  }
+  /** 溢出菜单（details/summary）：点外面或选中后自动收起 */
+  function moreMenu(items) {
+    var det = el("details", { class: "exam-more" });
+    var menu = el("div", { class: "exam-more-menu", role: "menu" });
+    items.forEach(function (it) {
+      if (it === "-") { menu.append(el("hr")); return; }
+      if (!it) return;
+      menu.append(el("button", {
+        type: "button", role: "menuitem", class: it.danger ? "is-danger" : "",
+        onclick: function () { det.open = false; it.onclick(); },
+      }, it.icon ? svgIcon(it.icon) : null, it.text));
+    });
+    det.append(el("summary", { class: "btn btn-sm btn-invisible", "aria-label": "更多操作", title: "更多操作" }, svgIcon("i-more")), menu);
+    return det;
+  }
+  document.addEventListener("click", function (e) {
+    document.querySelectorAll(".exam-more[open]").forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+  });
+  /** 页面自带 sprite 里的图标（i-*），GS.icon 只认它自己的一套 */
+  function svgIcon(id) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
+    var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#" + id);
+    svg.appendChild(use);
+    return svg;
+  }
+  function deltaEl(d) {
+    if (d === null || d === undefined) return el("span", { class: "delta flat", text: "首次" });
+    if (Math.abs(d) < 0.05) return el("span", { class: "delta flat", text: "持平" });
+    return el("span", { class: "delta " + (d > 0 ? "up" : "down"), text: (d > 0 ? "↑ " : "↓ ") + Math.abs(d) + "%" });
+  }
+  function applyListResponse(list) {
+    state.exams = list.exams || [];
+    if (list.examTypes) state.examTypes = list.examTypes;
+    state.typeCounts = list.typeCounts || {};
+    if (state.typeFilter && !state.exams.some(function (e) { return e.examType === state.typeFilter; })) state.typeFilter = "";
+  }
+
   function copyText(txt, okMsg) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(txt).then(function () {
@@ -208,21 +303,26 @@
     var u = state.examMe.user;
     var st = state.examMe.stats;
     idCard.append(
-      GS.avatar(u.username, "avatar-sm"),
-      el("div", { class: "exam-user-meta" },
-        el("b", { style: "color:var(--pg-fg-1)", text: u.displayName || u.username }),
-        el("span", { class: "exam-no-pill", text: u.examNo ? "考号 " + u.examNo : "未分配考号" }),
-        u.department ? el("span", { text: u.department }) : null,
-        u.role === "admin" ? label("管理员", "accent") : null,
-        state.authMode === "exam" ? label("独立登录") : null,
+      el("div", { class: "exam-user-ident" },
+        GS.avatar(u.username, "avatar-sm"),
+        el("div", null,
+          el("div", { class: "exam-user-name", text: u.displayName || u.username }),
+          el("div", { class: "exam-user-meta" },
+            el("span", { class: "exam-no-pill" + (u.examNo ? "" : " is-empty"), text: u.examNo ? u.examNo : "未分配考号" }),
+            u.department ? el("span", { text: u.department }) : null,
+            u.role === "admin" ? label("管理员", "accent") : null,
+            state.authMode === "exam" ? label("独立登录") : null,
+          ),
+        ),
       ),
-      el("span", {
-        class: "exam-user-stat",
-        text: "参考 " + st.examCount + " 场 · 均率 " + (st.examCount ? st.avgRate + "%" : "—") + " · 待巩固 " + st.mistakePending,
-      }),
+      el("div", { class: "exam-user-stats", role: "group", "aria-label": "我的概览" },
+        el("div", { class: "exam-user-stat" }, el("b", { text: String(st.examCount) }), el("span", { text: "参考场次" })),
+        el("div", { class: "exam-user-stat" }, el("b", { text: st.examCount ? st.avgRate + "%" : "—" }), el("span", { text: "平均得分率" })),
+        el("div", { class: "exam-user-stat" + (st.mistakePending ? " is-warn" : "") }, el("b", { text: String(st.mistakePending) }), el("span", { text: "待巩固错题" })),
+      ),
       el("div", { class: "exam-user-actions" },
         el("button", { type: "button", class: "btn btn-sm", text: "切换账号", onclick: openSwitchAccountModal }),
-        el("button", { type: "button", class: "btn btn-sm", onclick: logoutExam }, icon("signout"), "退出登录"),
+        el("button", { type: "button", class: "btn btn-sm btn-invisible", onclick: logoutExam, title: "退出登录" }, icon("signout"), "退出"),
       ),
     );
     if (st.mistakePending > 0) {
@@ -573,12 +673,13 @@
     trends.forEach(function (t, i) {
       var x = xAt(i), y = yAt(t.rate);
       var lbl = svgEl("text", { x: x.toFixed(1), y: H - 14, "text-anchor": "middle", fill: "var(--pg-fg-3)", "font-size": "10" });
-      lbl.textContent = t.title.length > 6 ? t.title.slice(0, 6) + "…" : t.title;
-      svg.appendChild(lbl);
+      var every = Math.ceil(trends.length / 8);
+      lbl.textContent = t.examDate ? t.examDate.slice(5) : (t.title.length > 6 ? t.title.slice(0, 6) + "…" : t.title);
+      if (i % every === 0 || i === trends.length - 1) svg.appendChild(lbl);
 
       var c = svgEl("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: "5", fill: "var(--pg-brand)", stroke: "#fff", "stroke-width": "1.6", style: "cursor:pointer" });
       c.addEventListener("pointerenter", function () {
-        tip.textContent = t.title + "：" + t.score + "/" + t.fullScore + " (" + t.rate + "%) · 超越 " + t.beatPct + "%";
+        tip.textContent = "【" + (t.examTypeLabel || "考试") + "】" + t.title + "：" + t.score + "/" + t.fullScore + " (" + t.rate + "%) · 超越 " + t.beatPct + "%";
         tip.style.left = (x / W * 100) + "%";
         tip.style.top = (y / H * 100) + "%";
         tip.hidden = false;
@@ -591,22 +692,44 @@
   /* ---------- 3. 成绩报告 ---------- */
   function renderReportTab() {
     root.textContent = "";
+    root.append(el("div", { class: "exam-page-head" },
+      el("div", null, el("h1", { text: "成绩报告" }), el("p", { text: "按考试类型查看个人得分、排名与能力诊断" })),
+    ));
     if (!state.exams.length) {
       root.append(el("div", { class: "box" }, el("div", { class: "blankslate" },
         icon("graph"), el("h3", { text: "还没有已发布的考试" }),
-        el("p", { text: state.me.role === "admin" ? "请前往左侧「考试管理」创建考试并发布成绩。" : "请等待管理员发布考试成绩。" }),
+        el("p", { text: state.me.role === "admin" ? "请前往左侧「考试与题库」创建考试并发布成绩。" : "请等待管理员发布考试成绩。" }),
         state.me.role === "admin" ? el("button", { type: "button", class: "btn btn-primary", text: "前往考试管理", onclick: function () { switchTab("admin-exams"); } }) : null,
       )));
       return;
     }
 
-    if (!state.selectedExamId || !state.exams.some(function (x) { return x.id === state.selectedExamId; })) {
-      state.selectedExamId = state.exams[0].id;
+    // 我的分类型表现：每种考试一块，点击即按该类型筛选
+    var byType = (state.examMe && state.examMe.byType) || [];
+    if (byType.length && !state.previewUserQuery) {
+      var tiles = el("div", { class: "type-tiles" });
+      byType.forEach(function (t) {
+        tiles.append(el("button", {
+          type: "button", class: "type-tile t-" + t.examType, "aria-pressed": String(state.typeFilter === t.examType),
+          title: "最近一次：" + t.latestTitle,
+          onclick: function () { state.typeFilter = state.typeFilter === t.examType ? "" : t.examType; renderReportTab(); },
+        },
+        el("div", { class: "type-tile-head" }, typeBadge(t.examType), el("span", { text: t.count + " 场" })),
+        el("div", { class: "type-tile-rate" }, String(t.latestRate), el("small", { text: "%" })),
+        el("div", { class: "type-tile-head" }, el("span", { text: "均 " + t.avgRate + "% · 最佳 " + t.bestRate + "%" }), deltaEl(t.delta)),
+        ));
+      });
+      root.append(tiles);
+    }
+
+    var pool = filteredExams();
+    if (!state.selectedExamId || !pool.some(function (x) { return x.id === state.selectedExamId; })) {
+      state.selectedExamId = (pool[0] || state.exams[0]).id;
     }
 
     var sel = el("select", { class: "exam-select", "aria-label": "选择考试" },
-      state.exams.map(function (ex) {
-        return el("option", { value: ex.id, selected: ex.id === state.selectedExamId, text: ex.title + (ex.status === "draft" ? "（草稿）" : "") + (ex.examDate ? " · " + ex.examDate : "") });
+      pool.map(function (ex) {
+        return el("option", { value: ex.id, selected: ex.id === state.selectedExamId, text: examOptionText(ex) });
       }));
     sel.addEventListener("change", function () {
       state.selectedExamId = Number(sel.value);
@@ -615,7 +738,7 @@
 
     var barRight = el("div", { class: "exam-bar-right" });
     if (state.me.role === "admin") {
-      var noInp = el("input", { type: "text", maxlength: "4", placeholder: "输入4位考号预览（如 0413）", style: "width:13.5rem", value: state.previewUserQuery?.examNo || "" });
+      var noInp = el("input", { type: "text", inputmode: "numeric", maxlength: "4", placeholder: "4 位考号预览", "aria-label": "按考号预览考生报告", style: "width:9.5rem", value: state.previewUserQuery?.examNo || "" });
       barRight.append(
         noInp,
         el("button", { type: "button", class: "btn btn-sm", text: "切换考生视角", onclick: function () {
@@ -631,8 +754,12 @@
       }
     }
 
+    root.append(
+      typeChips(function () { renderReportTab(); }),
+      el("div", { class: "exam-bar" }, el("div", { class: "exam-bar-left" }, sel), barRight),
+    );
     var content = el("div", { style: "display:grid;gap:1rem" });
-    root.append(el("div", { class: "exam-bar" }, el("div", { class: "exam-bar-left" }, sel), barRight), content);
+    root.append(content);
 
     function loadAndDraw() {
       content.textContent = "";
@@ -653,6 +780,24 @@
           ));
         }
 
+        var hero = el("div", { class: "report-hero t-" + (rep.exam.examType || "other") },
+          el("div", null,
+            el("div", { class: "exam-row-title" }, typeBadge(rep.exam.examType), state.me.role === "admin" ? statusPill(rep.exam.status) : null),
+            el("h2", { style: "margin-top:.35rem", text: rep.exam.title }),
+            el("div", { class: "exam-row-meta" },
+              el("span", null, svgIcon("i-clock"), rep.exam.examDate || "—"),
+              rep.exam.periodLabel ? el("span", { text: rep.exam.periodLabel }) : null,
+              rep.exam.term ? el("span", { text: rep.exam.term }) : null,
+              el("span", { text: "满分 " + rep.exam.fullScore }),
+            ),
+          ),
+          el("div", { style: "text-align:right" },
+            el("div", { class: "small muted", text: (rep.targetUser.displayName || rep.targetUser.username) + (rep.targetUser.examNo ? " · " + rep.targetUser.examNo : "") }),
+            gradeBadge(mine.grade),
+          ),
+        );
+        content.append(hero);
+
         var kpiTotal = el("div", { class: "v" },
           el("span", { class: "js-count", text: mine.hasRecord && !mine.absent ? String(mine.totalScore) : (mine.absent ? "缺考" : "—") }),
           mine.hasRecord && !mine.absent ? el("small", { text: " / " + mine.fullScore }) : null,
@@ -662,8 +807,8 @@
         var kpiBench = el("div", { class: "v" }, String(ov.avgTotal), el("small", { text: " / 最高 " + ov.maxTotal }));
 
         content.append(el("div", { class: "exam-kpi-grid" },
-          el("div", { class: "exam-kpi" },
-            el("div", { class: "k" }, el("span", { text: "个人总分" }), gradeBadge(mine.grade)),
+          el("div", { class: "exam-kpi is-primary" },
+            el("div", { class: "k" }, el("span", { text: "个人总分" })),
             kpiTotal,
             el("div", { class: "sub", text: mine.hasRecord && !mine.absent ? "综合得分率 " + mine.rate + "%" : "等待录分" }),
           ),
@@ -689,8 +834,8 @@
           rep.diagnosis.weak.map(function (d) { return label("待提升：" + d.name + " (" + d.diff + "%)", "attention"); }),
         );
         content.append(el("div", { class: "exam-diag-banner" },
-          el("p", { text: "诊断建议：" + rep.diagnosis.summary }),
-          diagTags,
+          svgIcon("i-spark"),
+          el("div", { class: "diag-body" }, el("p", { text: rep.diagnosis.summary }), diagTags),
         ));
 
         var radarBox = el("div", { class: "chart-svg-wrap" });
@@ -708,7 +853,7 @@
           ),
           el("div", { class: "exam-card" },
             el("div", { class: "exam-card-head" },
-              el("h2", { text: "历次考核趋势" }),
+              el("h2", { text: state.typeFilter ? "历次" + typeLabelOf(state.typeFilter) + "趋势" : "历次考核趋势" }),
               el("div", { class: "chart-legend" },
                 el("span", null, el("i", { class: "legend-dot mine" }), "个人得分率"),
                 el("span", null, el("i", { class: "legend-dot avg" }), "全员均分率"),
@@ -718,7 +863,36 @@
           ),
         ));
         renderRadarChart(rep.radar, radarBox);
-        renderTrendChart(state.examMe.trends, trendBox);
+        var trendSrc = (state.examMe.trends || []).filter(function (t) {
+          return state.typeFilter ? t.examType === state.typeFilter : t.examType !== "mock";
+        }).slice(-12);
+        renderTrendChart(trendSrc, trendBox);
+
+        // 同类型历次对比（如近 8 次周考），帮员工看清自己在这一类考试里的走势
+        var hist = rep.typeHistory || [];
+        if (hist.length > 1) {
+          var bars = el("div", { class: "history-bars t-" + rep.exam.examType });
+          hist.forEach(function (h) {
+            var mineH = h.rate === null ? 0 : h.rate;
+            bars.append(el("div", { class: "history-col" + (h.current ? " is-current" : ""), title: h.title + "：个人 " + (h.rate === null ? "未参考" : h.rate + "%") + " · 全员 " + h.avgRate + "%" },
+              el("div", { class: "history-pair" },
+                el("i", { class: "mine", style: "height:" + mineH + "%" }),
+                el("i", { class: "avg", style: "height:" + h.avgRate + "%" }),
+              ),
+              el("small", { text: h.periodLabel ? h.periodLabel.replace(/^\d{4} 年/, "") : (h.examDate || "").slice(5) }),
+            ));
+          });
+          content.append(el("div", { class: "exam-card" },
+            el("div", { class: "exam-card-head" },
+              el("h2", { text: "近 " + hist.length + " 次" + typeLabelOf(rep.exam.examType) + "对比" }),
+              el("div", { class: "chart-legend" },
+                el("span", null, el("i", { class: "legend-dot", style: "background:var(--t-" + rep.exam.examType + ")" }), "个人得分率"),
+                el("span", null, el("i", { class: "legend-dot", style: "background:var(--pg-fg-3)" }), "全员均分率"),
+              ),
+            ),
+            bars,
+          ));
+        }
 
         var cmpList = el("div", { class: "sub-compare-list" });
         rep.subjects.forEach(function (s) {
@@ -763,10 +937,10 @@
             var tb = el("tbody");
             s.mine.items.forEach(function (it) {
               tb.append(el("tr", null,
-                el("td", { style: "font-family:var(--pg-font-mono);font-weight:600", text: "#" + it.no }),
+                el("td", { class: "tnum", style: "font-weight:600", text: "#" + it.no }),
                 el("td", { text: it.title || "—" }),
                 el("td", null, label(it.tag || "综合能力")),
-                el("td", { style: "font-family:var(--pg-font-mono)", text: it.got + " / " + it.full }),
+                el("td", { class: "tnum", text: it.got + " / " + it.full }),
                 el("td", { class: it.wrong ? "item-pill-loss" : "item-pill-full", text: it.myRate + "%" }),
                 el("td", { class: "muted", text: it.classRate + "%" }),
                 el("td", null, it.wrong ? label("失分待巩固", "danger") : label("满分", "success")),
@@ -1087,7 +1261,7 @@
     state.paperFilterExamId = examId;
 
     var exSel = el("select", { class: "exam-select", "aria-label": "选择考试" },
-      state.exams.map(function (ex) { return el("option", { value: ex.id, selected: ex.id === examId, text: ex.title }); }));
+      state.exams.map(function (ex) { return el("option", { value: ex.id, selected: ex.id === examId, text: examOptionText(ex) }); }));
     var subSel = el("select", { "aria-label": "选择科目", style: "max-width:14rem" });
     var stageHost = el("div");
     var adminGoBtn = state.me.role === "admin" ? el("button", {
@@ -1318,7 +1492,7 @@
     root.textContent = "";
     var exFilter = el("select", { style: "max-width:16rem", "aria-label": "按考试筛选" },
       el("option", { value: "", text: "全部考试" }),
-      state.exams.map(function (e) { return el("option", { value: e.id, text: e.title }); }));
+      state.exams.map(function (e) { return el("option", { value: e.id, text: examOptionText(e) }); }));
     var statusFilter = el("select", { style: "max-width:10rem", "aria-label": "掌握状态筛选" },
       el("option", { value: "", text: "全部状态" }),
       el("option", { value: "0", text: "待巩固" }),
@@ -1428,71 +1602,146 @@
   /* ---------- 7A. 考务：考试管理 ---------- */
   function renderAdminExams(host) {
     host.textContent = "";
-    host.append(
-      el("div", { class: "exam-bar" },
-        el("div", { class: "exam-bar-left" }, el("span", { class: "muted small", text: "共 " + state.exams.length + " 场考试（草稿仅管理员可见，发布后员工可查）" })),
-        el("div", { class: "exam-bar-right" },
-          el("button", { type: "button", class: "btn btn-sm", onclick: function () { openAiConfigModal(); } }, "🔑 AI 配置"),
-          el("button", { type: "button", class: "btn btn-primary", onclick: function () { openExamModal(null); } }, icon("plus"), "新建考试"),
-        ),
+    host.append(el("div", { class: "exam-page-head" },
+      el("div", null,
+        el("h1", { text: "考试与题库" }),
+        el("p", { text: "共 " + state.exams.length + " 场考试 · 草稿仅管理员可见，发布后员工可查成绩" }),
       ),
-    );
+      el("div", { class: "exam-bar-right" },
+        el("button", { type: "button", class: "btn btn-sm", onclick: function () { openAiConfigModal(); } }, icon("key"), "AI 配置"),
+        el("button", { type: "button", class: "btn btn-primary", onclick: function () { openExamModal(null); } }, icon("plus"), "新建考试"),
+      ),
+    ));
 
     if (!state.exams.length) {
       host.append(el("div", { class: "box" }, el("div", { class: "blankslate" }, icon("calendar"),
         el("h3", { text: "还没有创建考试" }),
-        el("p", { text: "点击右上角「新建考试」配置科目、满分与小题模板，即可开始录分和扫试卷。" }),
+        el("p", { text: "点击右上角「新建考试」，选择实习考 / 周考 / 月考等类型，配置科目、满分与小题模板。" }),
       )));
       return;
     }
 
-    var tb = el("tbody");
-    state.exams.forEach(function (ex) {
-      tb.append(el("tr", null,
-        el("td", null,
-          el("div", { style: "font-weight:600", text: ex.title }),
-          el("div", { class: "small muted", text: (ex.term || "未填学期") + " · " + (ex.examDate || "—") }),
-        ),
-        el("td", null, ex.status === "published" ? label("已发布", "success") : label("草稿", "attention"),
-          " ", ex.showRank ? label("公开名次") : label("隐藏名次")),
-        el("td", { text: ex.subjects.map(function (s) { return s.name + "(" + s.fullScore + ")"; }).join(" / ") }),
-        el("td", { style: "font-family:var(--pg-font-mono)", text: ex.totalParticipants + " 人 · 均分 " + ex.avgTotal + " · 试卷 " + ex.paperCount + " 页" }),
-        el("td", null, el("div", { class: "row" },
-          el("button", { type: "button", class: "btn btn-sm", text: "录分/扫卷", onclick: function () {
-            switchTab("admin-scoring", { examId: ex.id });
-          } }),
-          el("button", { type: "button", class: "btn btn-sm", text: "考情", onclick: function () {
-            switchTab("admin-analytics", { examId: ex.id });
-          } }),
-          el("button", { type: "button", class: "btn btn-sm", text: ex.status === "published" ? "转回草稿" : "发布成绩", onclick: function () {
-            var nextStatus = ex.status === "published" ? "draft" : "published";
-            GS.api("PATCH", "/api/exam/admin/exams/" + ex.id, { status: nextStatus }).then(function () {
-              GS.toast(nextStatus === "published" ? "成绩已发布" : "已撤回为草稿");
-              reloadExamsAndStay();
-            }).catch(fail);
-          } }),
-          el("button", { type: "button", class: "btn btn-sm", text: "编辑", onclick: function () { openExamModal(ex); } }),
-          el("button", { type: "button", class: "btn btn-sm btn-danger", text: "删除", onclick: function () {
-            GS.dialog({ title: "删除考试「" + ex.title + "」", danger: true, confirm: "确认删除", text: "该场考试的科目、全部成绩记录和扫描试卷图片都将永久删除。" })
-              .then(function (ok) {
-                if (ok) return GS.api("DELETE", "/api/exam/admin/exams/" + ex.id).then(function () {
-                  GS.toast("考试已删除"); reloadExamsAndStay();
-                });
-              }).catch(fail);
-          } }),
-        )),
-      ));
-    });
-    host.append(el("div", { class: "box table-wrap" }, el("table", { class: "table" },
-      el("thead", null, el("tr", null, ["考试", "状态", "科目与满分", "统计", "操作"].map(function (h) { return el("th", { text: h }); }))),
-      tb,
-    )));
+    var search = el("input", { type: "search", placeholder: "搜索考试名称 / 学期", "aria-label": "搜索考试", value: state.adminQuery });
+    var listHost = el("div", { class: "exam-list" });
+    host.append(
+      el("div", { class: "exam-bar" },
+        typeChips(drawList),
+        el("label", { class: "exam-search" }, icon("search"), search),
+      ),
+      listHost,
+    );
+    search.addEventListener("input", function () { state.adminQuery = search.value; drawList(); });
+
+    function setStatus(ex, nextStatus) {
+      GS.api("PATCH", "/api/exam/admin/exams/" + ex.id, { status: nextStatus, version: ex.version }).then(function () {
+        GS.toast(nextStatus === "published" ? "成绩已发布，员工现在可以查看" : "已撤回为草稿");
+        reloadExamsAndStay();
+      }).catch(function (err) {
+        fail(err);
+        if (err && /刷新/.test(err.message || "")) reloadExamsAndStay();
+      });
+    }
+
+    function drawList() {
+      listHost.textContent = "";
+      var q = state.adminQuery.trim().toLowerCase();
+      var rows = filteredExams().filter(function (ex) {
+        return !q || (ex.title + " " + (ex.term || "") + " " + (ex.periodLabel || "")).toLowerCase().indexOf(q) !== -1;
+      });
+      if (!rows.length) {
+        listHost.append(el("div", { class: "box" }, el("div", { class: "blankslate" }, icon("search"), el("h3", { text: "没有匹配的考试" }))));
+        return;
+      }
+      rows.forEach(function (ex) {
+        var isPub = ex.status === "published";
+        listHost.append(el("article", { class: "exam-row t-" + ex.examType },
+          el("div", { class: "exam-row-main" },
+            el("div", { class: "exam-row-title" }, typeBadge(ex.examType), el("b", { text: ex.title }), statusPill(ex.status)),
+            el("div", { class: "exam-row-meta" },
+              el("span", null, svgIcon("i-clock"), ex.examDate || "—"),
+              ex.periodLabel ? el("span", { text: ex.periodLabel }) : null,
+              ex.term ? el("span", { text: ex.term }) : null,
+              el("span", { text: ex.showRank ? "公开名次" : "隐藏名次" }),
+            ),
+            el("div", { class: "exam-subject-chips" }, ex.subjects.map(function (sub) {
+              return el("span", { class: "exam-subject-chip", text: sub.name + " " + sub.fullScore });
+            })),
+          ),
+          el("div", { class: "exam-row-stats" },
+            el("div", { class: "mini-stat" }, el("b", { text: String(ex.totalParticipants) }), el("span", { text: "参考人数" })),
+            el("div", { class: "mini-stat" }, el("b", { text: ex.totalParticipants ? String(ex.avgTotal) : "—" }), el("span", { text: "均分 / " + ex.fullScore })),
+            el("div", { class: "mini-stat" }, el("b", { text: ex.totalParticipants ? (ex.passRate || 0) + "%" : "—" }), el("span", { text: "及格率" })),
+          ),
+          el("div", { class: "exam-row-actions" },
+            el("button", { type: "button", class: "btn btn-sm btn-primary", onclick: function () { switchTab("admin-scoring", { examId: ex.id }); } }, svgIcon("i-scan"), "录分"),
+            el("button", { type: "button", class: "btn btn-sm", onclick: function () { switchTab("admin-analytics", { examId: ex.id }); } }, svgIcon("i-pie"), "考情"),
+            el("button", { type: "button", class: "btn btn-sm", onclick: function () { openExamModal(ex); } }, icon("pencil"), "编辑"),
+            moreMenu([
+              { text: isPub ? "撤回为草稿" : "发布成绩", icon: isPub ? "i-archive" : "i-check", onclick: function () { setStatus(ex, isPub ? "draft" : "published"); } },
+              { text: "复制为下一期", icon: "i-duplicate", onclick: function () { cloneExam(ex); } },
+              { text: "成绩变更记录", icon: "i-history", onclick: function () { openScoreLogs(ex); } },
+              "-",
+              { text: "删除考试", icon: "i-close", danger: true, onclick: function () {
+                GS.dialog({ title: "删除考试「" + ex.title + "」", danger: true, confirm: "确认删除", text: "该场考试的科目、全部成绩记录和扫描试卷图片都将永久删除。" })
+                  .then(function (ok) {
+                    if (ok) return GS.api("DELETE", "/api/exam/admin/exams/" + ex.id).then(function () {
+                      GS.toast("考试已删除"); reloadExamsAndStay();
+                    });
+                  }).catch(fail);
+              } },
+            ]),
+          ),
+        ));
+      });
+    }
+    drawList();
+  }
+
+  function cloneExam(ex) {
+    GS.api("POST", "/api/exam/admin/exams/" + ex.id + "/clone", {}).then(function (r) {
+      state.selectedExamId = r.exam.id;
+      GS.toast("已复制为「" + r.exam.title + "」（草稿，日期 " + r.exam.examDate + "）");
+      (r.warnings || []).forEach(function (w) { GS.toast(w); });
+      return reloadExamsAndStay().then(function () {
+        var fresh = state.exams.find(function (e) { return e.id === r.exam.id; });
+        if (fresh) openExamModal(fresh);
+      });
+    }).catch(fail);
+  }
+
+  var SOURCE_LABELS = { manual: "手动录分", batch: "批量录分", ai: "AI 阅卷", scan: "扫描阅卷" };
+  function openScoreLogs(ex) {
+    var dlg = el("dialog", { class: "ui-dialog ui", style: "width:min(100% - 1.5rem, 40rem)", "aria-label": "成绩变更记录" });
+    var body = el("div", { class: "dialog-body" }, el("p", { class: "muted small", text: "加载中…" }));
+    var closeBtn = el("button", { type: "button", class: "btn", text: "关闭" });
+    dlg.append(el("header", null, svgIcon("i-history"), "成绩变更记录 · " + ex.title), body, el("footer", null, closeBtn));
+    document.body.appendChild(dlg);
+    function close() { dlg.close(); dlg.remove(); }
+    closeBtn.addEventListener("click", close);
+    dlg.addEventListener("cancel", function (e) { e.preventDefault(); close(); });
+    dlg.showModal();
+    GS.api("GET", "/api/exam/admin/exams/" + ex.id + "/logs").then(function (r) {
+      body.textContent = "";
+      if (!r.logs.length) { body.append(el("p", { class: "muted", text: "这场考试还没有成绩变更。" })); return; }
+      var fmt = function (score, absent) { return absent ? "缺考" : (score === null ? "—" : String(score)); };
+      body.append(el("div", { class: "log-list" }, r.logs.map(function (l) {
+        var change = l.action === "delete" ? fmt(l.oldScore, l.oldAbsent) + " → 已删除" : fmt(l.oldScore, l.oldAbsent) + " → " + fmt(l.newScore, l.newAbsent);
+        return el("div", { class: "log-item" },
+          el("span", { class: "log-dot" + (l.action === "delete" ? " is-delete" : "") }),
+          el("div", null,
+            el("div", null, el("b", { text: l.userName }), l.examNo ? el("span", { class: "muted", text: " · " + l.examNo }) : null, l.subjectName ? el("span", { class: "muted", text: " · " + l.subjectName }) : null),
+            el("div", { class: "muted", text: (SOURCE_LABELS[l.source] || l.source) + " · " + (l.actorName || "系统") + " · " + GS.time(l.createdAt) }),
+          ),
+          el("span", { class: "log-change", text: change }),
+        );
+      })));
+    }).catch(function (err) { body.textContent = ""; body.append(el("p", { class: "flash flash-error", text: err.message })); });
   }
 
   function reloadExamsAndStay() {
     return Promise.all([GS.api("GET", "/api/exam/me"), GS.api("GET", "/api/exam/list")]).then(function (res) {
       state.examMe = res[0];
-      state.exams = res[1].exams;
+      applyListResponse(res[1]);
       renderIdCard();
       renderActiveTab();
     });
@@ -1610,6 +1859,42 @@
       el("option", { value: "published", selected: existing && existing.status === "published", text: "立即发布（员工可见）" }),
     );
     var rankChk = el("input", { type: "checkbox", checked: !existing || existing.showRank });
+    var examType = existing ? (existing.examType || "other") : (state.typeFilter || "weekly");
+    var periodHint = el("div", { class: "period-hint", "aria-live": "polite" });
+    var typePicker = el("div", { class: "type-picker", role: "radiogroup", "aria-label": "考试类型" });
+    function isoWeekOf(d) {
+      var t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+      var day = t.getUTCDay() || 7;
+      t.setUTCDate(t.getUTCDate() + 4 - day);
+      var y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+      return { y: t.getUTCFullYear(), w: Math.ceil(((t - y0) / 86400000 + 1) / 7) };
+    }
+    function updatePeriodHint() {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateInp.value || "");
+      var txt = "";
+      if (m) {
+        var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        if (examType === "weekly") { var iw = isoWeekOf(d); txt = "归入 " + iw.y + " 年第 " + iw.w + " 周"; }
+        else if (examType === "monthly") txt = "归入 " + m[1] + " 年 " + Number(m[2]) + " 月";
+        else if (examType === "quarterly") txt = "归入 " + m[1] + " 年第 " + (Math.floor((+m[2] - 1) / 3) + 1) + " 季度";
+      }
+      var t = examTypes().find(function (x) { return x.key === examType; });
+      periodHint.textContent = (t ? t.label + "：" + t.desc : "") + (txt ? " · " + txt : "");
+    }
+    examTypes().forEach(function (t) {
+      var b = el("button", {
+        type: "button", role: "radio", class: "type-pick t-" + t.key, "aria-checked": String(t.key === examType),
+        onclick: function () {
+          examType = t.key;
+          typePicker.querySelectorAll(".type-pick").forEach(function (x) { x.setAttribute("aria-checked", String(x === b)); });
+          updatePeriodHint();
+        },
+      }, el("b", { text: t.label }), el("small", { text: t.desc }));
+      typePicker.append(b);
+    });
+    dateInp.addEventListener("change", updatePeriodHint);
+    dateInp.addEventListener("input", updatePeriodHint);
+    updatePeriodHint();
     var subHost = el("div");
 
     var parseState = {
@@ -2038,7 +2323,8 @@
       el("header", null, icon("calendar"), el("span", { class: "grow", text: existing ? "编辑考试配置" : "新建内部考试" })),
       el("div", { class: "dialog-body" },
         docBox,
-        el("div", { class: "field" }, el("label", { text: "考试名称" }), titleInp),
+        el("div", { class: "field" }, el("label", { text: "考试类型" }), typePicker, periodHint),
+        el("div", { class: "field", style: "margin-top:.75rem" }, el("label", { text: "考试名称" }), titleInp),
         el("div", { style: "display:grid;grid-template-columns:1fr 1fr 1fr;gap:.75rem;margin-top:.75rem" },
           el("div", { class: "field" }, el("label", { text: "期次 / 学期" }), termInp),
           el("div", { class: "field" }, el("label", { text: "考试日期" }), dateInp),
@@ -2070,17 +2356,25 @@
         description: descInp.value.trim(),
         status: statusSel.value,
         showRank: rankChk.checked,
+        examType: examType,
         subjects: subjects,
       };
+      if (existing) payload.version = existing.version;
       var p = existing
         ? GS.api("PATCH", "/api/exam/admin/exams/" + existing.id, payload)
         : GS.api("POST", "/api/exam/admin/exams", payload);
       p.then(function (r) {
         state.selectedExamId = r.exam.id;
         GS.toast(existing ? "考试配置已更新" : "考试已创建");
+        (r.warnings || []).forEach(function (w) { GS.toast(w); });
         close();
         reloadExamsAndStay();
-      }).catch(function (err) { done(); fail(err); });
+      }).catch(function (err) {
+        done();
+        fail(err);
+        // 409：别人刚改过，带回最新版本号，让管理员确认后可再次保存
+        if (err && err.status === 409 && err.data && err.data.exam && existing) existing.version = err.data.exam.version;
+      });
     });
     dlg.showModal();
   }
@@ -2097,7 +2391,7 @@
     }
 
     var exSel = el("select", { class: "exam-select" },
-      state.exams.map(function (e) { return el("option", { value: e.id, selected: e.id === state.selectedExamId, text: e.title + (e.status === "draft" ? "（草稿）" : "") }); }));
+      state.exams.map(function (e) { return el("option", { value: e.id, selected: e.id === state.selectedExamId, text: examOptionText(e) }); }));
     var subSel = el("select", { style: "max-width:13rem" });
     var batchMode = false;
     var scanModeBtn = el("button", { type: "button", class: "is-active", text: "📷 智能扫卷与批改" });
@@ -2378,7 +2672,7 @@
             GS.api("GET", "/api/exam/list"),
           ]).then(function (all) {
             state.examMe = all[1];
-            state.exams = all[2].exams;
+            applyListResponse(all[2]);
             renderIdCard();
             fillUserOptions();
             loadStudentSubject();
@@ -2501,7 +2795,7 @@
               GS.api("GET", "/api/exam/list"),
             ]).then(function (res) {
               state.examMe = res[1];
-              state.exams = res[2].exams;
+              applyListResponse(res[2]);
               renderIdCard();
               fillUserOptions();
               loadStudentSubject();
@@ -2789,7 +3083,7 @@
       state.selectedExamId = state.exams[0].id;
     }
     var exSel = el("select", { class: "exam-select" },
-      state.exams.map(function (e) { return el("option", { value: e.id, selected: e.id === state.selectedExamId, text: e.title }); }));
+      state.exams.map(function (e) { return el("option", { value: e.id, selected: e.id === state.selectedExamId, text: examOptionText(e) }); }));
     var csvBtn = el("button", { type: "button", class: "btn btn-sm", text: "导出 CSV 成绩单" });
     var bodyHost = el("div", { style: "display:grid;gap:1rem" });
     host.append(el("div", { class: "exam-bar" }, el("div", { class: "exam-bar-left" }, exSel), el("div", { class: "exam-bar-right" }, csvBtn)), bodyHost);
@@ -2823,14 +3117,14 @@
         ov.ranking.forEach(function (r) {
           var subCells = ov.subjects.map(function (sub) {
             var rec = r.subjectScores[sub.id];
-            return el("td", { style: "font-family:var(--pg-font-mono)", text: rec ? (rec.absent ? "缺考" : String(rec.score)) : "—" });
+            return el("td", { class: "tnum", text: rec ? (rec.absent ? "缺考" : String(rec.score)) : "—" });
           });
           tb.append(el("tr", null,
-            el("td", { style: "font-family:var(--pg-font-mono);font-weight:700", text: r.rank ? "#" + r.rank : "缺考" }),
+            el("td", { class: "tnum", style: "font-weight:700", text: r.rank ? "#" + r.rank : "缺考" }),
             el("td", null, el("span", { class: "exam-no-pill", text: r.examNo || "—" })),
             el("td", null, el("b", { text: r.displayName || r.username }), el("div", { class: "small muted", text: r.department || "—" })),
             subCells,
-            el("td", { style: "font-family:var(--pg-font-mono);font-weight:700", text: r.absent ? "缺考" : r.totalScore + " (" + r.rate + "%)" }),
+            el("td", { class: "tnum", style: "font-weight:700", text: r.absent ? "缺考" : r.totalScore + " (" + r.rate + "%)" }),
             el("td", null, gradeBadge(r.grade)),
             el("td", null, el("div", { class: "row" },
               el("button", {
@@ -3075,7 +3369,7 @@
               u.banned ? label("已封禁", "danger") : null,
               u.emailVerified ? null : label("未验证", "attention"),
             )),
-            el("td", { style: "font-family:var(--pg-font-mono)", text: u.examCount + " 次" + (u.latestRate !== null ? " · 最近 " + u.latestRate + "%" : "") }),
+            el("td", { class: "tnum", text: u.examCount + " 次" + (u.latestRate !== null ? " · 最近 " + u.latestRate + "%" : "") }),
             el("td", null, el("div", { class: "row" },
               el("button", { type: "button", class: "btn btn-sm", text: "修改", onclick: function () { openUserModal(u); } }),
               u.id !== state.me.id ? el("button", { type: "button", class: "btn btn-sm btn-danger", text: "删除", onclick: function () {
@@ -3218,7 +3512,7 @@
 
       return Promise.all([GS.api("GET", "/api/exam/me"), GS.api("GET", "/api/exam/list")]).then(function (data) {
         state.examMe = data[0];
-        state.exams = data[1].exams;
+        applyListResponse(data[1]);
         renderIdCard();
         switchTab(parseInitialTab());
       }).catch(fail);

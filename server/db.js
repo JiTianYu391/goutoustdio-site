@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { guessTypeFromTitle, periodKey } from "./exam-types.js";
 
 const dir = process.env.DATA_DIR || path.resolve("data");
 mkdirSync(dir, { recursive: true });
@@ -169,6 +170,58 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_oauth_codes_client ON oauth_codes(client_id, user_id);
 `);
 
+// ---- 开放平台 v2：令牌家族（refresh 重放检测）、授权码回溯撤销、应用回调与 SpacePay 中继 ----
+add("oauth_tokens", "family_id", "TEXT");
+add("oauth_tokens", "code_id", "TEXT");
+add("oauth_clients", "webhook_url", "TEXT NOT NULL DEFAULT ''");   // 应用接收平台转发事件的地址
+add("oauth_clients", "webhook_secret", "TEXT");                    // 平台 → 应用 的签名密钥（gs_whsec_…）
+add("oauth_clients", "spacepay_secret", "TEXT");                   // 应用在 SpacePay 后台的 whsec_…，用来验 SpacePay 的签名
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_oauth_tokens_family ON oauth_tokens(family_id);
+  CREATE INDEX IF NOT EXISTS idx_oauth_tokens_code ON oauth_tokens(code_id);
+  CREATE TABLE IF NOT EXISTS pay_events (
+    delivery_id TEXT NOT NULL,          -- X-SpacePay-Delivery（缺省用事件 id），重试不变
+    client_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    payment_id TEXT NOT NULL,
+    received_at INTEGER NOT NULL,
+    PRIMARY KEY (client_id, delivery_id)
+  );
+  CREATE TABLE IF NOT EXISTS pay_orders (
+    client_id TEXT NOT NULL,
+    payment_id TEXT NOT NULL,           -- SpacePay 支付单 id，如 pay_12
+    reference TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    sku TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    status TEXT NOT NULL,
+    refunded_cents INTEGER NOT NULL DEFAULT 0,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    paid_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (client_id, payment_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_pay_orders_ref ON pay_orders(client_id, reference);
+  CREATE INDEX IF NOT EXISTS idx_pay_orders_user ON pay_orders(user_id, updated_at);
+  CREATE TABLE IF NOT EXISTS pay_outbox (
+    id TEXT PRIMARY KEY,                -- gsevt_…，转发给应用的事件 id（重试不变）
+    client_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    body TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending', -- pending | delivered | failed
+    next_attempt_at INTEGER NOT NULL,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    delivered_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_pay_outbox_due ON pay_outbox(status, next_attempt_at);
+`);
+
 // ---- 员工内部考试系统（智考中心 /exam）：4 位考号、考试、成绩、扫描试卷、错题本 ----
 add("users", "exam_no", "TEXT");
 add("users", "department", "TEXT NOT NULL DEFAULT ''");
@@ -248,6 +301,84 @@ db.exec(`
     UNIQUE (user_id, exam_id, subject_id, question_no)
   );
   CREATE INDEX IF NOT EXISTS idx_exam_mistakes_user ON exam_mistakes(user_id, mastered, updated_at);
+`);
+
+// ---- 智考 v2：考试类型（实习考 / 周考 / 月考 …）、周期、乐观锁版本号、成绩变更审计 ----
+{
+  const hadType = cols("exams").includes("exam_type");
+  add("exams", "exam_type", "TEXT NOT NULL DEFAULT 'other'");
+  add("exams", "period", "TEXT NOT NULL DEFAULT ''");
+  add("exams", "version", "INTEGER NOT NULL DEFAULT 1");
+  if (!hadType) {
+    // 老库第一次升级：按标题猜类型并补周期，之后由管理员在界面上修正
+    const rows = db.prepare("SELECT id, title, exam_date FROM exams").all();
+    const upd = db.prepare("UPDATE exams SET exam_type=?, period=? WHERE id=?");
+    for (const r of rows) {
+      const t = guessTypeFromTitle(r.title);
+      upd.run(t, periodKey(t, r.exam_date), r.id);
+    }
+  }
+}
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_exams_type ON exams(exam_type, exam_date);
+  CREATE TABLE IF NOT EXISTS exam_score_logs (
+    id INTEGER PRIMARY KEY,
+    exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+    subject_id INTEGER,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,               -- save | delete
+    source TEXT NOT NULL DEFAULT 'manual', -- manual | batch | ai | scan
+    old_score REAL,
+    new_score REAL,
+    old_absent INTEGER,
+    new_absent INTEGER,
+    actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_exam_score_logs ON exam_score_logs(exam_id, user_id, id);
+`);
+
+// ---- GS 仓库枪战：账号钱包、金币流水（幂等）、外观库存与装备、战绩 ----
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_wallets (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
+    lifetime_earned INTEGER NOT NULL DEFAULT 0,
+    checkin_day TEXT NOT NULL DEFAULT '',     -- 最近签到日（北京时间 YYYY-MM-DD）
+    checkin_streak INTEGER NOT NULL DEFAULT 0,
+    loadout_json TEXT NOT NULL DEFAULT '{}',
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS game_ledger (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    delta INTEGER NOT NULL,
+    reason TEXT NOT NULL,                     -- match | checkin | purchase | admin
+    ref TEXT,                                 -- 幂等键：同一用户同一 ref 只记一次
+    note TEXT NOT NULL DEFAULT '',
+    day TEXT NOT NULL,
+    balance_after INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_game_ledger_ref ON game_ledger(user_id, ref) WHERE ref IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_game_ledger_user ON game_ledger(user_id, id);
+  CREATE INDEX IF NOT EXISTS idx_game_ledger_day ON game_ledger(user_id, reason, day);
+  CREATE TABLE IF NOT EXISTS game_inventory (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    acquired_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, item_id)
+  );
+  CREATE TABLE IF NOT EXISTS game_stats (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    matches INTEGER NOT NULL DEFAULT 0,
+    wins INTEGER NOT NULL DEFAULT 0,
+    kills INTEGER NOT NULL DEFAULT 0,
+    deaths INTEGER NOT NULL DEFAULT 0,
+    pvp_matches INTEGER NOT NULL DEFAULT 0,
+    pvp_wins INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  );
 `);
 
 // 站点级随机密钥（退订链接签名用），首次启动生成并持久化

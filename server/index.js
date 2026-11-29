@@ -14,7 +14,9 @@ import commentRoutes from "./routes/comments.js";
 import ticketRoutes from "./routes/tickets.js";
 import adminRoutes from "./routes/admin.js";
 import examRoutes from "./routes/exam.js";
+import gameRoutes from "./routes/game.js";
 import oauthRoutes, { oauthCleanup, SCOPES } from "./oauth.js";
+import paymentRoutes, { deliverDueEvents, paymentsCleanup } from "./payments.js";
 import { attachGameServer } from "./game/index.js";
 
 const app = express();
@@ -72,11 +74,12 @@ db.prepare("SELECT id FROM users").all().forEach((r) => syncAdmin(r.id)); // 启
 app.use("/api", authRoutes, mfaRoutes, accountRoutes, commentRoutes, ticketRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/exam", examRoutes);
+app.use("/api/game", gameRoutes);
 app.use("/api", (_req, res) => res.status(404).json({ error: "not found" }));
 
 // ---------- 开放平台：OAuth 2.0 端点 ----------
 app.use("/oauth", (_req, res, next) => { res.set("Cache-Control", "no-store"); res.set("X-Frame-Options", "DENY"); next(); });
-app.use("/oauth", oauthRoutes);
+app.use("/oauth", oauthRoutes, paymentRoutes);
 app.get("/.well-known/oauth-authorization-server", (req, res) => {
   const origin = base(req);
   res.json({
@@ -85,11 +88,18 @@ app.get("/.well-known/oauth-authorization-server", (req, res) => {
     token_endpoint: `${origin}/oauth/token`,
     userinfo_endpoint: `${origin}/oauth/userinfo`,
     revocation_endpoint: `${origin}/oauth/revoke`,
+    introspection_endpoint: `${origin}/oauth/introspect`,
     scopes_supported: Object.keys(SCOPES),
     response_types_supported: ["code"],
+    response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
+    revocation_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
+    introspection_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
+    prompt_values_supported: ["none", "consent", "login"],
+    authorization_response_iss_parameter_supported: true,
+    service_documentation: `${origin}/docs/oauth`,
   });
 });
 
@@ -167,6 +177,9 @@ app.use((err, _req, res, _next) => {
 
 setInterval(A.cleanupExpired, 3600 * 1000).unref();
 setInterval(oauthCleanup, 3600 * 1000).unref();
+setInterval(paymentsCleanup, 6 * 3600 * 1000).unref();
+// SpacePay 转发 outbox：到期的事件每 20 秒投递一轮（失败按 1m/5m/30m/2h/6h 退避）
+setInterval(() => { deliverDueEvents().catch((e) => console.error("[payments]", e)); }, 20 * 1000).unref();
 
 export { app };
 

@@ -4,6 +4,8 @@ import { WebSocketServer } from "ws";
 import { randomInt, randomBytes } from "node:crypto";
 import { Room } from "./room.js";
 import { PROTOCOL_VERSION, TICK_RATE } from "../../public/game/js/shared.js";
+import * as A from "../auth.js";
+import { getLoadout, settleMatch, getProfile } from "./economy.js";
 
 const wss = new WebSocketServer({
   noServer: true,
@@ -47,11 +49,30 @@ function send(ws, obj) {
   }
 }
 
+/** 从握手请求的 cookie 里取 GoutouStdio 账号（同源页面，浏览器会自动带上 gs_session） */
+function accountFromRequest(req) {
+  const raw = String(req.headers.cookie || "");
+  for (const part of raw.split(";")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() !== A.COOKIE) continue;
+    let token = part.slice(i + 1).trim();
+    try { token = decodeURIComponent(token); } catch { /* 原样使用 */ }
+    const u = A.sessionUser(token);
+    return u && !u.banned ? u : null;
+  }
+  return null;
+}
+
 function connection(ws, req) {
   const ip = req.socket.remoteAddress || "unknown";
+  const account = req.gsAccount || null;
   const c = {
     ws,
     ip,
+    userId: account ? account.id : null,
+    account: account ? { username: account.username, displayName: account.display_name || "" } : null,
+    loadout: account ? safeLoadout(account.id) : null,
     name: "玩家",
     session: null,
     room: null,
@@ -74,6 +95,10 @@ function connection(ws, req) {
   ws.on("error", () => {});
   ws.on("pong", () => { c.alive = true; });
   c.alive = true;
+}
+
+function safeLoadout(userId) {
+  try { return getLoadout(userId); } catch (err) { console.error("[game] 读取外观失败", err); return null; }
 }
 
 function cleanName(raw) {
@@ -134,11 +159,14 @@ function onHello(c, msg) {
     return;
   }
   c.greeted = true;
-  c.name = cleanName(msg.name);
+  // 登录玩家一律用账号昵称，不能冒充别人；游客才用自填代号
+  c.name = c.account ? cleanName(c.account.displayName || c.account.username) : cleanName(msg.name);
 
   let session = null;
   if (typeof msg.session === "string" && /^[a-f0-9]{32}$/.test(msg.session)) {
     session = sessions.get(msg.session) || null;
+    // 会话绑定账号：换了账号（或登出）不能续上别人的座位
+    if (session && (session.userId || null) !== (c.userId || null)) session = null;
   }
   let resumed = false;
   if (session) {
@@ -165,6 +193,7 @@ function onHello(c, msg) {
     }
   } else {
     c.session = ensureSession(c, c.name);
+    c.session.userId = c.userId || null;
   }
   c.sessionId = c.session.id;
 
@@ -175,12 +204,38 @@ function onHello(c, msg) {
     version: PROTOCOL_VERSION,
     serverTime: Date.now() / 1000,
     resumed,
+    account: c.account ? { ...c.account, coins: safeBalance(c.userId) } : null,
+    loadout: c.loadout,
   });
   if (resumed && c.room) {
     const other = c.room.other(c.player.slot);
     if (other?.conn) other.conn.send({ t: "toast", message: "对手已重新连接" });
     c.room.broadcastRoomInfo();
     c.room.pushSnapshot(true);
+  }
+}
+
+function safeBalance(userId) {
+  try { return getProfile(userId).balance; } catch { return 0; }
+}
+
+/** 对局结束：给有账号的座位发金币、记战绩，并单独通知各自的客户端 */
+function onRoomEnded(room, { winnerSlot, reason, liveSeconds }) {
+  const seats = room.seats.filter((p) => p && !p.bot && p.userId).map((p) => ({
+    slot: p.slot, userId: p.userId, kills: p.kills | 0, deaths: p.deaths | 0, won: p.slot === winnerSlot,
+  }));
+  if (!seats.length) return;
+  const results = settleMatch({
+    ref: `match:${room.code}:${room.createdAt}:${room.matchSeq}`,
+    practice: !!room.practice,
+    liveSeconds,
+    opponentLeft: reason === "left",
+    seats,
+  });
+  for (const s of seats) {
+    const out = results.get(s.userId);
+    const p = room.seats[s.slot];
+    if (out && p?.conn) p.conn.send({ t: "reward", ...out });
   }
 }
 
@@ -214,6 +269,7 @@ function createRoomFor(c, practice) {
   }
   const code = uniqueCode();
   const room = new Room(code, { practice });
+  room.onEnded = onRoomEnded;
   rooms.set(code, room);
   return room;
 }
@@ -335,7 +391,20 @@ function onMessage(c, data) {
       leaveRoom(c);
       break;
 
+    case "loadout": {
+      // 商店里换了装备：从数据库重新读（不信客户端发来的物品 id）
+      if (!c.userId) return;
+      c.loadout = safeLoadout(c.userId);
+      if (c.room && c.loadout) c.room.setLoadout(c, c.loadout);
+      send(c.ws, { t: "loadout", loadout: c.loadout });
+      break;
+    }
+
     case "name": {
+      if (c.account) {
+        send(c.ws, { t: "name-ok", name: c.name, locked: true });
+        break;
+      }
       const name = cleanName(msg.name);
       c.name = name;
       c.session.name = name;
@@ -515,6 +584,7 @@ export function attachGameServer(server) {
       socket.destroy();
       return;
     }
+    try { req.gsAccount = accountFromRequest(req); } catch { req.gsAccount = null; }
     wss.handleUpgrade(req, socket, head, (ws) => {
       ipCounts.set(ip, (ipCounts.get(ip) || 0) + 1);
       wss.emit("connection", ws, req);
@@ -574,3 +644,6 @@ export const gameStats = () => ({
   tickMaxGapMs: tickHealth.maxGap,
   tickBusyMaxMs: tickHealth.busyMax,
 });
+
+/** 仅供测试：直接读写房间（模拟对局结束等） */
+export const __test = { rooms };

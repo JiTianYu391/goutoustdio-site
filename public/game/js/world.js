@@ -1005,37 +1005,91 @@ export class GameWorld {
     };
   }
 
-  _buildSoldiers() {
-    // 1v1 中远端玩家永远是对手：两个槽位都用敌方配色，避免坐 1 号位时看到“友军蓝”的敌人。
-    this.soldierMat = lambert(0xffffff, { vertexColors: true });
-    this.soldierGlowMat = basic(0xffffff, { vertexColors: true });
-    const pal = {
-      suit: COLORS.enemyDim,
-      vest: 0x5a3a26,
+  _soldierPalette(outfit) {
+    return {
+      suit: outfit?.suit ?? COLORS.enemyDim,
+      vest: outfit?.vest ?? 0x5a3a26,
       skin: 0x3a332c,
       boot: COLORS.boot,
       gun: 0x4a4c50,
       gunDark: 0x2e3034,
       accent: 0xff7a4a,
     };
+  }
+
+  _buildSoldiers() {
+    // 1v1 中远端玩家永远是对手：两个槽位都用敌方配色，避免坐 1 号位时看到“友军蓝”的敌人。
+    // 对手买了作战服时按他的配色重建（名牌仍是敌方橙色，敌我一眼可辨）。
+    this.soldierMat = lambert(0xffffff, { vertexColors: true });
+    this.soldierGlowMat = basic(0xffffff, { vertexColors: true });
     this.models = [null, null];
+    this.outfitIds = [null, null];
     for (let slot = 0; slot < 2; slot++) {
-      const m = this._makeSoldier(pal, ENEMY_NAME_COLOR);
+      const m = this._makeSoldier(this._soldierPalette(null), ENEMY_NAME_COLOR);
       m.group.visible = false;
       this.scene.add(m.group);
       this.models[slot] = m;
     }
   }
 
+  _disposeGroup(group) {
+    group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.isSprite && o.material) o.material.dispose();
+    });
+  }
+
+  /** 对手的作战服；outfit 为目录项（含 suit / vest），null = 默认 */
+  setRemoteOutfit(slot, outfit) {
+    const id = outfit?.id || null;
+    if (slot < 0 || slot > 1 || this.outfitIds[slot] === id) return;
+    this.outfitIds[slot] = id;
+    const old = this.models[slot];
+    const m = this._makeSoldier(this._soldierPalette(outfit), ENEMY_NAME_COLOR);
+    if (old) {
+      m.group.visible = old.group.visible;
+      m.group.position.copy(old.group.position);
+      m.group.rotation.copy(old.group.rotation);
+      m.name = "";
+      this.scene.remove(old.group);
+      old.nameSprite?.material?.map?.dispose();
+      this._disposeGroup(old.group);
+    }
+    this.scene.add(m.group);
+    this.models[slot] = m;
+    if (this.remoteSlot === slot) this.remoteModel = m;
+  }
+
+  /** 武器涂装：重建第一人称枪模（3 个合并网格，开销很小） */
+  setWeaponSkin(skin) {
+    const id = skin?.id || null;
+    if ((this.weaponSkin?.id || null) === id) return;
+    this.weaponSkin = skin || null;
+    if (!this.vmGroup) return;
+    const old = this.vmGroup;
+    const pos = old.position.clone(), rot = old.rotation.clone(), visible = old.visible;
+    this.vmScene.remove(old);
+    // 枪模材质每次构建都是新建的（不像士兵材质是共享的），一起释放
+    old.traverse((o) => { if (o.material && !o.isSprite) o.material.dispose?.(); });
+    this._disposeGroup(old);
+    this._buildViewmodel();
+    this.vmGroup.position.copy(pos);
+    this.vmGroup.rotation.copy(rot);
+    this.vmGroup.visible = visible;
+    for (const [key, group] of Object.entries(this.weaponGroups)) group.visible = key === (this.weaponId || "rifle");
+  }
+
   _buildViewmodel() {
     // 每把枪 = 1 个实体网格 + 1 个发光网格（旧版约 14 个网格），细节翻倍：导轨齿、护木散热孔、
     // 抛壳窗、扳机护圈、红点镜、枪口制退器、手指包裹等，全部烘进顶点色。
-    const GUN = COLORS.gun;
-    const DARK = COLORS.gunDark;
+    // 武器涂装（金币商店）：只换枪身 / 深色件 / 发光件三种颜色，几何不变
+    const skin = this.weaponSkin || {};
+    const GUN = skin.gun ?? COLORS.gun;
+    const DARK = skin.dark ?? COLORS.gunDark;
     const RAIL = 0x26282c;
     const SLEEVE = 0x4d5242;
     const GLOVE = 0x2a2926;
-    const ACC = COLORS.accent;
+    const ACC = skin.acc ?? COLORS.accent;
     const LENS = 0x3f6650;
     const vmMat = lambert(0xffffff, { vertexColors: true });
     const vmGlow = basic(0xffffff, { vertexColors: true });
