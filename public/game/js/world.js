@@ -86,6 +86,224 @@ function propDetailBoxes(boxes) {
   return out;
 }
 
+// ---------------- 开阔场地（只改画面，碰撞和服务器判定不变） ----------------
+// 四周 7 米高的围墙在碰撞里仍然存在，但画面上换成 1.2 米矮墙 + 铁丝网围栏：
+// 能看穿出去，射击判定和走位一点没变。围栏外是集装箱堆场、仓库、龙门吊、树和远山，
+// 远景全部合并成少量网格、不投影，远山不受雾影响、直接烘成灰蓝色（"假纵深"的常见做法）。
+const FENCE_IN = 21.0; // 围墙碰撞盒内侧面
+const PARAPET_H = 1.2;
+const FENCE_TOP = 7.0;
+
+function isPerimeterWall(b) {
+  return b.mat === "wall" && b.h >= 6 && (Math.abs(b.x) >= 21 || Math.abs(b.z) >= 21);
+}
+
+function perimeterDetailBoxes(boxes) {
+  const out = [];
+  const add = (x, y, z, w, h, d, c, mat, solid = true) => out.push({ x, y, z, w, h, d, c, mat, solid });
+  const post = 0x6c757d;
+  const cap = 0x8e9396;
+  const stops = [-21.4, -15.5, -10, -5, 0, 5, 10, 15.5, 21.4];
+  for (const sgn of [-1, 1]) {
+    // 矮墙压顶
+    add(0, PARAPET_H, sgn * 21.5, 44.2, 0.1, 1.16, cap, "concrete");
+    add(sgn * 21.5, PARAPET_H, 0, 1.16, 0.1, 44.2, cap, "concrete");
+    // 围栏立柱：贴着矮墙外沿，承接原来挂在墙上的管道、灯带和顶部桁架
+    const pc = FENCE_IN + 0.12;
+    for (const t of stops) {
+      add(t, PARAPET_H, sgn * pc, 0.16, FENCE_TOP - PARAPET_H + 0.2, 0.16, post, "metal");
+      add(sgn * pc, PARAPET_H, t, 0.16, FENCE_TOP - PARAPET_H + 0.2, 0.16, post, "metal");
+    }
+    // 顶部和中部横杆
+    for (const y of [FENCE_TOP - 0.05, 3.9]) {
+      add(0, y, sgn * pc, 43, 0.07, 0.07, post, "metal");
+      add(sgn * pc, y, 0, 0.07, 0.07, 43, post, "metal");
+    }
+    // 管道、侧桁架和围栏之间的托架
+    for (const t of stops.slice(1, -1)) {
+      add(t, 4.66, sgn * 20.95, 0.08, 0.1, 0.12, post, "metal");
+      add(sgn * 20.95, 4.66, t, 0.12, 0.1, 0.08, post, "metal");
+      add(sgn * 20.85, 6.46, t, 0.32, 0.14, 0.1, post, "metal");
+    }
+    // 横跨场地的桁架（z = 0, ±10）两端落在立柱上
+    for (const z of [-10, 0, 10]) add(sgn * 20.95, 6.3, z, 0.14, 0.12, 0.4, post, "metal");
+  }
+  // 立柱顶上加灯头，像露天堆场的照明杆
+  for (const b of boxes) {
+    if (b.c !== PROP_PILLAR || b.h <= 3) continue;
+    const top = b.y + b.h;
+    add(b.x, top, b.z, 0.22, 0.9, 0.22, 0x6f7883, "metal");
+    add(b.x, top + 0.9, b.z, 1.3, 0.16, 0.56, 0x59616b, "metal");
+    add(b.x, top + 0.86, b.z, 1.1, 0.04, 0.4, 0xfff0c8, null, false);
+  }
+  return out;
+}
+
+// 围栏外的大件：集装箱堆、仓库、龙门吊。和地图其余部分合并在同样的 4 个材质网格里，
+// 不增加 draw call。
+function outskirtsBoxes() {
+  const out = [];
+  const add = (x, y, z, w, h, d, c, mat, solid = true) => out.push({ x, y, z, w, h, d, c, mat, solid });
+  const rnd = mulberry(4242);
+  const boxColors = [0x4a8f88, 0x9a5a3c, 0x3f6e9e, 0xb8923a, 0x7d3b3b, 0x5d7f3e, 0x8a8f93];
+  const container = (x, z, rotX, levels) => {
+    for (let k = 0; k < levels; k++) {
+      const c = boxColors[Math.floor(rnd() * boxColors.length)];
+      const w = rotX ? 6.1 : 2.44;
+      const d = rotX ? 2.44 : 6.1;
+      const y = k * 2.6;
+      add(x, y, z, w, 2.59, d, c, "metal");
+      // 两端深色门框，远看就是集装箱
+      const dark = tint(c, 0.62);
+      if (rotX) {
+        add(x - 3.04, y + 0.05, z, 0.06, 2.49, 2.3, dark, "metal");
+        add(x + 3.04, y + 0.05, z, 0.06, 2.49, 2.3, dark, "metal");
+      } else {
+        add(x, y + 0.05, z - 3.04, 2.3, 2.49, 0.06, dark, "metal");
+        add(x, y + 0.05, z + 3.04, 2.3, 2.49, 0.06, dark, "metal");
+      }
+    }
+  };
+  // 北侧集装箱堆场（两排），南侧零散几堆
+  for (let i = 0; i < 7; i++) container(-19 + i * 6.4, 31, true, 1 + Math.floor(rnd() * 3));
+  for (let i = 0; i < 6; i++) container(-15 + i * 6.4, 37.5, true, 2 + Math.floor(rnd() * 2));
+  for (let i = 0; i < 4; i++) container(-34 + i * 2.7, -36 - (i % 2) * 1.5, false, 1 + Math.floor(rnd() * 2));
+  for (let i = 0; i < 3; i++) container(22 + i * 6.4, -33, true, 1 + Math.floor(rnd() * 2));
+
+  // 龙门吊横跨北侧堆场
+  const crane = 0xd9a23a;
+  const craneD = tint(crane, 0.75);
+  for (const x of [-26, 22]) {
+    for (const z of [28, 41]) add(x, 0, z, 0.9, 17, 0.9, crane, "metal");
+    add(x, 0.4, 34.5, 0.7, 0.7, 13.9, craneD, "metal");
+    add(x, 8, 34.5, 0.5, 0.5, 13.9, craneD, "metal");
+  }
+  for (const z of [28, 41]) add(-2, 17, z, 49.5, 1.3, 1.1, crane, "metal");
+  add(4, 15.2, 34.5, 2.6, 1.8, 14, craneD, "metal");
+  add(4, 11.3, 34.5, 0.1, 3.9, 0.1, 0x2a2e33, "metal");
+
+  // 仓库：墙体 + 深色屋檐 + 卷帘门 + 一排高窗
+  const shed = (x, z, w, h, d, c, doorSide) => {
+    add(x, 0, z, w, h, d, c, "wall");
+    add(x, h, z, w + 0.8, 0.5, d + 0.8, 0x5b6168, "metal");
+    add(x, h + 0.5, z, w * 0.6, 1.2, d * 0.9, 0x666d75, "metal");
+    const door = 0x6f767c;
+    const win = 0x37414c;
+    const doors = Math.max(1, Math.floor((doorSide === "x" ? d : w) / 9));
+    for (let i = 0; i < doors; i++) {
+      const o = (i - (doors - 1) / 2) * 8;
+      if (doorSide === "x") {
+        const fx = x + Math.sign(-x) * (w / 2 + 0.04);
+        add(fx, 0, z + o, 0.1, 4.6, 4.2, door, "metal");
+        add(fx, h * 0.72, z + o, 0.1, 0.9, 5.6, win, "metal");
+      } else {
+        const fz = z + Math.sign(-z) * (d / 2 + 0.04);
+        add(x + o, 0, fz, 4.2, 4.6, 0.1, door, "metal");
+        add(x + o, h * 0.72, fz, 5.6, 0.9, 0.1, win, "metal");
+      }
+    }
+  };
+  shed(-46, -4, 18, 10, 30, 0xb9b2a5, "x");
+  shed(47, 6, 16, 12, 26, 0x9fa9ad, "x");
+  shed(4, -50, 30, 9, 16, 0xc2b8a3, "z");
+  shed(-40, 44, 20, 8, 14, 0xa8a39a, "z");
+  shed(42, 42, 14, 14, 14, 0x8f9aa1, "z");
+  // 路边灯杆
+  for (const [x, z] of [[-30.6, 22], [30.6, -22], [-30.6, -22], [30.6, 22], [0, -30.6], [-8, 23.2]]) {
+    add(x, 0, z, 0.24, 9, 0.24, 0x6c737a, "metal");
+    add(x, 9, z, 1.4, 0.18, 0.5, 0x59616b, "metal");
+  }
+  return out;
+}
+
+// 地面、树：一个顶点色网格（受雾影响，不投影、不接收阴影）。
+function outskirtsParts() {
+  const parts = [];
+  const rnd = mulberry(777);
+  parts.push({ t: "box", s: [250, 0.1, 250], p: [0, -0.08, 0], c: 0x7b7a72, ao: 1 });
+  // 道路：围着场地一圈的沥青，加几条斑马线 / 车道线
+  const road = 0x55585c;
+  const line = 0xd8cfae;
+  for (const sgn of [-1, 1]) {
+    parts.push({ t: "box", s: [70, 0.1, 7], p: [0, -0.07, sgn * 26.5], c: road, ao: 1 });
+    parts.push({ t: "box", s: [7, 0.1, 70], p: [sgn * 26.5, -0.07, 0], c: road, ao: 1 });
+    for (let i = -6; i <= 6; i++) {
+      parts.push({ t: "box", s: [2.2, 0.1, 0.18], p: [i * 5, -0.065, sgn * 26.5], c: line, ao: 1 });
+      parts.push({ t: "box", s: [0.18, 0.1, 2.2], p: [sgn * 26.5, -0.065, i * 5], c: line, ao: 1 });
+    }
+  }
+  // 草地斑块
+  const grass = [0x6f8748, 0x7d9150, 0x667d44];
+  for (let i = 0; i < 16; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = 40 + rnd() * 60;
+    parts.push({ t: "cyl", n: 7, s: [14 + rnd() * 18, 0.1, 10 + rnd() * 14], p: [Math.cos(a) * r, -0.072, Math.sin(a) * r], r: [0, rnd() * 3, 0], c: grass[i % 3], ao: 1, flat: true });
+  }
+  // 树：树干 + 两层锥形树冠（低多边形）
+  const leaf = [0x4d6b3c, 0x5a7a42, 0x466238, 0x63813f];
+  const tree = (x, z, sc) => {
+    parts.push({ t: "cyl", n: 5, s: [0.32 * sc, 2.2 * sc, 0.32 * sc], p: [x, 1.1 * sc, z], c: 0x6b4f35, ao: 0.7, flat: true });
+    const c = leaf[Math.floor(rnd() * leaf.length)];
+    parts.push({ t: "cyl", n: 7, top: [0.05], s: [3.2 * sc, 3.6 * sc, 3.2 * sc], p: [x, 3.6 * sc, z], r: [0, rnd() * 2, 0], c, ao: 0.62, flat: true });
+    parts.push({ t: "cyl", n: 7, top: [0.05], s: [2.3 * sc, 2.8 * sc, 2.3 * sc], p: [x, 5.4 * sc, z], r: [0, rnd() * 2, 0], c: tint(c, 1.12), ao: 0.7, flat: true });
+  };
+  const clusters = [[-38, 24, 6], [40, -44, 7], [-20, -46, 5], [60, -22, 6], [-62, 18, 6], [16, 58, 7], [-60, -36, 6], [64, 30, 5]];
+  for (const [cx, cz, n] of clusters) {
+    for (let i = 0; i < n; i++) tree(cx + (rnd() - 0.5) * 14, cz + (rnd() - 0.5) * 14, 0.85 + rnd() * 0.6);
+  }
+  return parts;
+}
+
+// 远山：两圈低多边形山，颜色直接烘成带雾的灰蓝色，材质关掉雾，远景层次靠颜色而不是距离。
+function mountainParts() {
+  const parts = [];
+  const rnd = mulberry(31337);
+  const rings = [
+    { r: 104, n: 22, h: [16, 32], w: [26, 44], c: [0x8ea3b3, 0x97aaba, 0x879cad] },
+    { r: 96, n: 16, h: [7, 15], w: [22, 34], c: [0x7f9584, 0x86998a, 0x7a8f86] },
+  ];
+  for (const ring of rings) {
+    for (let i = 0; i < ring.n; i++) {
+      const a = (i / ring.n) * Math.PI * 2 + rnd() * 0.18;
+      const h = ring.h[0] + rnd() * (ring.h[1] - ring.h[0]);
+      const w = ring.w[0] + rnd() * (ring.w[1] - ring.w[0]);
+      parts.push({
+        t: "cyl",
+        n: 6,
+        top: [0.04 + rnd() * 0.12],
+        s: [w, h, w * 0.7],
+        p: [Math.cos(a) * ring.r, h / 2 - 0.5, Math.sin(a) * ring.r],
+        r: [0, -a + rnd(), 0],
+        c: ring.c[i % ring.c.length],
+        ao: 0.82,
+        flat: true,
+      });
+    }
+  }
+  return parts;
+}
+
+// 铁丝网：菱形网格的透明贴图。远处 mipmap 平均后自然变成半透明的一层灰，
+// 不会像 alphaTest 那样整块变实或整块消失。
+function fenceTexture() {
+  const tex = canvasTexture(128, (g, s) => {
+    g.clearRect(0, 0, s, s);
+    g.strokeStyle = "rgba(196,204,210,0.95)";
+    g.lineWidth = 5;
+    g.beginPath();
+    g.moveTo(0, s / 2);
+    g.lineTo(s / 2, 0);
+    g.lineTo(s, s / 2);
+    g.lineTo(s / 2, s);
+    g.closePath();
+    g.stroke();
+    g.strokeStyle = "rgba(120,128,134,0.6)";
+    g.lineWidth = 1.5;
+    g.stroke();
+  });
+  return tex;
+}
+
 function lambert(color, extra = {}) {
   return new THREE.MeshLambertMaterial({ color, ...extra });
 }
@@ -833,7 +1051,7 @@ export class GameWorld {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x9ab4cd);
-    this.scene.fog = new THREE.Fog(0xb4c7d8, 34, 118);
+    this.scene.fog = new THREE.Fog(0xb4c7d8, 42, 168);
 
     this.camera = new THREE.PerspectiveCamera(82, 16 / 9, 0.045, 180);
     this.camera.rotation.order = "YXZ";
@@ -978,7 +1196,13 @@ export class GameWorld {
     const baseColor = new THREE.Color();
 
     // 碰撞盒 + 只画不碰撞的道具细节
-    for (const b of [...MAP_BOXES, ...propDetailBoxes(MAP_BOXES)]) {
+    const renderBoxes = [
+      ...MAP_BOXES.map((b) => (isPerimeterWall(b) ? { ...b, h: PARAPET_H } : b)),
+      ...propDetailBoxes(MAP_BOXES),
+      ...perimeterDetailBoxes(MAP_BOXES),
+      ...outskirtsBoxes(),
+    ];
+    for (const b of renderBoxes) {
       const isGlow = b.solid === false || !b.mat;
       const g = isGlow ? glow : groups[b.mat];
       baseColor.setHex(b.c, THREE.SRGBColorSpace);
@@ -1046,6 +1270,66 @@ export class GameWorld {
     this.glowMesh = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ vertexColors: true }));
     this.glowMesh.frustumCulled = false;
     this.scene.add(this.glowMesh);
+
+    this._buildOutskirts();
+  }
+
+  _buildOutskirts() {
+    // 铁丝网：四面各一张竖直面片，合成一个网格、一次 draw call
+    const fenceTex = fenceTexture();
+    fenceTex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    const cell = 0.42;
+    const span = 44;
+    const h = FENCE_TOP - PARAPET_H;
+    const pos = [];
+    const uv = [];
+    const quad = (ax, az, bx, bz) => {
+      const p = [[ax, PARAPET_H, az], [bx, PARAPET_H, bz], [bx, FENCE_TOP, bz], [ax, FENCE_TOP, az]];
+      const u = [[0, 0], [span / cell, 0], [span / cell, h / cell], [0, h / cell]];
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        pos.push(...p[k]);
+        uv.push(...u[k]);
+      }
+    };
+    const f = FENCE_IN + 0.02;
+    quad(-22, -f, 22, -f);
+    quad(22, f, -22, f);
+    quad(-f, 22, -f, -22);
+    quad(f, -22, f, 22);
+    const fenceGeo = new THREE.BufferGeometry();
+    fenceGeo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    fenceGeo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    fenceGeo.computeVertexNormals();
+    this.fenceMesh = new THREE.Mesh(
+      fenceGeo,
+      new THREE.MeshLambertMaterial({
+        map: fenceTex,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        alphaTest: 0.03,
+      })
+    );
+    this.fenceMesh.renderOrder = 1;
+    this.fenceMesh.frustumCulled = false;
+    this.scene.add(this.fenceMesh);
+
+    // 地面 + 道路 + 草地 + 树：一个网格
+    this.outskirtsMesh = new THREE.Mesh(
+      partsGeometry(outskirtsParts()),
+      new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
+    );
+    this.outskirtsMesh.frustumCulled = false;
+    this.scene.add(this.outskirtsMesh);
+
+    // 远山：不受雾、不受光，颜色已烘好
+    this.mountainMesh = new THREE.Mesh(
+      partsGeometry(mountainParts()),
+      new THREE.MeshBasicMaterial({ vertexColors: true, fog: false })
+    );
+    this.mountainMesh.frustumCulled = false;
+    this.mountainMesh.renderOrder = -1;
+    this.scene.add(this.mountainMesh);
   }
 
   _makeSoldier(pal, nameColor) {
@@ -1857,6 +2141,8 @@ export class GameWorld {
     flash.mat.opacity = 1;
     flash.sprite.scale.set(big ? 0.34 : 0.22, big ? 0.34 : 0.22, 1);
 
+    // 打在铁丝网上（矮墙以上、贴着围墙内侧）只有火花，不留弹孔贴花
+    if (decal && point.y > PARAPET_H + 0.05 && Math.max(Math.abs(point.x), Math.abs(point.z)) > FENCE_IN - 0.06) decal = false;
     if (decal) {
       const d = this.holePool.find((p) => p.life <= 0) || this.holePool[0];
       d.sprite.position.set(point.x + dx * 0.02, point.y + dy * 0.02, point.z + dz * 0.02);
