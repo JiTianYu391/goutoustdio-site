@@ -289,6 +289,7 @@ class Game {
       this.world.setFov(this.settings.fov);
       this.world.setQuality(this.settings.quality);
       this.world.setMode("menu");
+      this.audio.setAmbient(0.45);
       this.ui.setQualityLabel(qualityText(this.settings.quality));
     } catch (err) {
       console.error(err);
@@ -505,6 +506,7 @@ class Game {
       this.mode = "room";
       this.gameState = "waiting";
       this.world?.setMode("menu");
+      this.audio.setAmbient(0.45);
       this.ui.showRoom(msg);
       this.input.enabled = false;
       this.paused = true;
@@ -537,6 +539,7 @@ class Game {
     this.mode = "game";
     this.gameState = this.gameState === "idle" ? "countdown" : this.gameState;
     this.world?.setMode("game");
+    this.audio.setAmbient(1);
     this.world?.setLocalSlot(this.mySlot);
     this.ui.hideBoot();
     this.ui.hideRoom();
@@ -582,6 +585,7 @@ class Game {
       primary.textContent = "进入战斗";
     }
     this.world?.setMode("game");
+    this.audio.setAmbient(1);
     this.world?.setLocalSlot(this.mySlot);
     this.world?.primeView(this.input.view.yaw, this.input.view.pitch);
     this._showLockPrompt();
@@ -1233,6 +1237,7 @@ class Game {
     this._resetAssist();
     this.ui.setScope(false, false);
     this.world?.setMode("menu");
+    this.audio.setAmbient(0.45);
     this.ui.showMenu();
     this.ui.setOnline(this.net.isOpen());
     this.ui.setJoinCode("");
@@ -1258,7 +1263,8 @@ class Game {
         const rightZ = -Math.sin(this.input.view.yaw);
         const pan = dist > 0.1 ? clamp((dx * rightX + dz * rightZ) / dist, -1, 1) * 0.8 : 0;
         const gain = clamp(0.9 - dist / 60, 0.15, 0.8);
-        this.audio.shot(ev.weapon, { pan, gain });
+        this.audio.shot(ev.weapon, { pan, gain, dist });
+        this._bulletWhiz(from, ev.to, rightX, rightZ);
         this.enemyRevealUntil = performance.now() / 1000 + 2.4;
         this.lastKnownEnemy = { x: from[0], z: from[2] };
         this.world?.remoteShot(
@@ -1527,6 +1533,7 @@ class Game {
       this.world?.impact(end, { friendly: true });
     }
     this.audio.shot(this.local.weapon, { pan: 0, gain: 1 });
+    this.audio.shells(this.local.weapon);
 
     const kick = w.kick * (this.local.crouch ? 0.8 : 1);
     this.input.view.pitch = clamp(this.input.view.pitch + kick, -1.52, 1.52);
@@ -1805,9 +1812,40 @@ class Game {
     );
   }
 
+  // 敌人的子弹从身边擦过时播放"嗖"一声：算自己眼睛到弹道线段的最近距离，
+  // 0.5~3 米之间且最近点不在弹道终点（终点在身上说明是命中，有受伤音效）。
+  _bulletWhiz(from, to, rightX, rightZ) {
+    if (!this.local?.alive || !to) return;
+    const eye = eyePosition(this.local);
+    const ax = from[0], ay = from[1], az = from[2];
+    const bx = to[0] - ax, by = to[1] - ay, bz = to[2] - az;
+    const len2 = bx * bx + by * by + bz * bz;
+    if (len2 < 1) return;
+    const t = ((eye.x - ax) * bx + (eye.y - ay) * by + (eye.z - az) * bz) / len2;
+    if (t <= 0.05 || t >= 0.97) return;
+    const px = ax + bx * t - eye.x;
+    const py = ay + by * t - eye.y;
+    const pz = az + bz * t - eye.z;
+    const d = Math.hypot(px, py, pz);
+    if (d < 0.5 || d > 3) return;
+    const pan = clamp((px * rightX + pz * rightZ) / d, -1, 1) * 0.85;
+    this.audio.whiz(pan, clamp(0.16 - d * 0.04, 0.04, 0.14));
+  }
+
   _footsteps(dt, remote) {
     if (!this.local?.alive) return;
     const speed = this.local.speed || 0;
+    const ground = !!this.local.onGround;
+    if (this.wasOnGround !== undefined && !this.paused) {
+      if (this.wasOnGround && !ground && (this.local.vy || 0) > 1) {
+        this.audio.jump();
+        this.airTime = 0;
+      } else if (!this.wasOnGround && ground && (this.airTime || 0) > 0.22) {
+        this.audio.land(clamp(0.05 + this.airTime * 0.12, 0.06, 0.16));
+      }
+    }
+    this.airTime = ground ? 0 : (this.airTime || 0) + dt;
+    this.wasOnGround = ground;
     if (this.local.onGround && speed > 1.6 && !this.paused) {
       this.footstepAcc += dt * speed;
       const threshold = this.local.crouch ? 3.4 : 2.15;
