@@ -22,6 +22,70 @@ const ENEMY_NAME_COLOR = "#ff8a5c";
 
 const MAT_TILE = { concrete: 2.4, wall: 3.2, wood: 1.5, metal: 2.2 };
 
+// 场景道具的装饰细节（只画不碰撞，凸出 ≤ 3 cm）：木箱的边框木条、集装箱 / 金属柜的竖向压筋、
+// 角柱与上下框、立柱的底座与柱头。和地图本体走同一套按材质合并的网格，不增加 draw call，
+// 碰撞盒（shared.js 的 MAP_BOXES）完全不变。
+const PROP_CONTAINER = new Set([0x4a8f88, 0x9a5a3c]);
+const PROP_PILLAR = 0x7f8995;
+function propDetailBoxes(boxes) {
+  const out = [];
+  const add = (x, y, z, w, h, d, c, mat) => out.push({ x, y, z, w, h, d, c, mat, solid: true, detail: true });
+  for (const b of boxes) {
+    if (b.solid === false || !b.mat) continue;
+    const top = b.y + b.h;
+    if (b.mat === "wood" && b.w <= 3.2 && b.d <= 3.2) {
+      // 木箱：四条竖边 + 上下各四条横边，像钉起来的框
+      const f = Math.min(0.11, b.w * 0.08, b.h * 0.12);
+      const e = 0.014;
+      const c = tint(b.c, 0.78);
+      const fx = b.w / 2 - f / 2 + e;
+      const fz = b.d / 2 - f / 2 + e;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(b.x + sx * fx, b.y, b.z + sz * fz, f, b.h, f, c, "wood");
+      for (const yy of [b.y, top - f]) {
+        for (const sz of [-1, 1]) add(b.x, yy, b.z + sz * fz, b.w - 2 * f + 0.004, f, f, c, "wood");
+        for (const sx of [-1, 1]) add(b.x + sx * fx, yy, b.z, f, f, b.d - 2 * f + 0.004, c, "wood");
+      }
+      // 侧面中腰一条加强木条
+      const mid = b.y + b.h / 2 - f * 0.4;
+      for (const sz of [-1, 1]) add(b.x, mid, b.z + sz * (b.d / 2 + e / 2), b.w - 2 * f, f * 0.8, e * 1.4, c, "wood");
+      for (const sx of [-1, 1]) add(b.x + sx * (b.w / 2 + e / 2), mid, b.z, e * 1.4, f * 0.8, b.d - 2 * f, c, "wood");
+    } else if (PROP_CONTAINER.has(b.c) && b.h >= 1.2) {
+      // 集装箱 / 金属柜：角柱、上下框、竖向压筋
+      const cp = 0.13;
+      const e = 0.02;
+      const dark = tint(b.c, 0.72);
+      const rib = tint(b.c, 0.9);
+      const fx = b.w / 2 - cp / 2 + e;
+      const fz = b.d / 2 - cp / 2 + e;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(b.x + sx * fx, b.y, b.z + sz * fz, cp, b.h, cp, dark, "metal");
+      for (const yy of [b.y, top - 0.1]) {
+        for (const sz of [-1, 1]) add(b.x, yy, b.z + sz * (b.d / 2 + e / 2), b.w - 2 * cp + 0.004, 0.1, e * 2, dark, "metal");
+        for (const sx of [-1, 1]) add(b.x + sx * (b.w / 2 + e / 2), yy, b.z, e * 2, 0.1, b.d - 2 * cp + 0.004, dark, "metal");
+      }
+      const ribH = b.h - 0.26;
+      const step = 0.32;
+      for (const [len, along] of [[b.w, "x"], [b.d, "z"]]) {
+        const count = Math.max(1, Math.floor((len - 2 * cp) / step));
+        const span = (count - 1) * step;
+        for (let i = 0; i < count; i++) {
+          const o = -span / 2 + i * step;
+          for (const sgn of [-1, 1]) {
+            if (along === "x") add(b.x + o, b.y + 0.13, b.z + sgn * (b.d / 2 + 0.008), 0.07, ribH, 0.03, rib, "metal");
+            else add(b.x + sgn * (b.w / 2 + 0.008), b.y + 0.13, b.z + o, 0.03, ribH, 0.07, rib, "metal");
+          }
+        }
+      }
+    } else if (b.c === PROP_PILLAR && b.h > 3) {
+      // 立柱：底座和柱头各加一圈
+      const c = tint(b.c, 0.82);
+      add(b.x, b.y, b.z, b.w + 0.1, 0.32, b.d + 0.1, c, "metal");
+      add(b.x, b.y + 0.32, b.z, b.w + 0.05, 0.08, b.d + 0.05, c, "metal");
+      add(b.x, top - 0.3, b.z, b.w + 0.08, 0.3, b.d + 0.08, c, "metal");
+    }
+  }
+  return out;
+}
+
 function lambert(color, extra = {}) {
   return new THREE.MeshLambertMaterial({ color, ...extra });
 }
@@ -29,10 +93,118 @@ function basic(color, extra = {}) {
   return new THREE.MeshBasicMaterial({ color, ...extra });
 }
 
-// 把一组盒子烘成一个带顶点色的 BufferGeometry：一个部件 = 一次 draw call。
-// part: { s:[w,h,d], p:[x,y,z], r:[rx,ry,rz], c:hex, top:[sx,sz], bot:[sx,sz], ao }
-// top/bot 让盒子上下端收窄（梯形躯干、头盔、大腿），ao 是底部压暗系数（伪环境光遮蔽），
-// 都只在建模时计算一次，运行时零额外开销。
+// 低模部件库：把一组部件烘成一个带顶点色的 BufferGeometry（一组部件 = 一次 draw call）。
+// 思路与常见的浏览器低模射击游戏一致：draw call 才是集显的瓶颈，三角形在几千个量级几乎免费，
+// 所以把细节都烘进同一个网格的几何与顶点色里，运行时不加材质、不加贴图、不加网格。
+//
+// part 公共字段：{ t, s:[w,h,d], p:[x,y,z], r:[rx,ry,rz], c:hex, ao, top, bot }
+//   t   "box"（默认）| "cyl" | "sph"；s 是包围盒尺寸（米），p 是中心，r 是欧拉角
+//   ao  底部压暗系数（伪环境光遮蔽，沿部件自身高度渐变），默认 0.8
+//   box: b = 倒角宽度，0 为直角；top/bot = 上 / 下端 [sx, sz] 收窄（梯形躯干、枪托）
+//   cyl: n 边数；axis "y"（默认）/"x"/"z" 为长轴；top/bot[0] = 轴正 / 负方向那端的半径缩放；
+//        rot 起始角（八角护木让平面朝上）；flat = 硬边法线；open = 不封口
+//   sph: n 经向段数，rows 纬向段数；cut 0..1 只保留上面这部分（头盔穹顶、护肩）
+// 倒角盒按面给硬法线；柱 / 球默认圆滑法线，仍是低面数的风格化外形。
+// 低画质（DETAIL = 0）时段数约减半、倒角取消，外形不变。
+let DETAIL = 1;
+function seg(n, min) {
+  return DETAIL ? n : Math.max(min, Math.ceil(n * 0.55));
+}
+
+const _fc = new THREE.Vector3();
+const _fn = new THREE.Vector3();
+const _ft = new THREE.Vector3();
+const _fb = new THREE.Vector3();
+// 凸多边形（点无序）按外法线逆时针排序后扇形三角化，推入 out（扁平坐标数组）。
+// 只用于以原点为中心的凸体，面心方向即外法线方向。
+function emitConvex(pts, out) {
+  _fc.set(0, 0, 0);
+  for (const q of pts) _fc.x += q[0], _fc.y += q[1], _fc.z += q[2];
+  _fc.multiplyScalar(1 / pts.length);
+  _fn.copy(_fc).normalize();
+  _ft.set(Math.abs(_fn.x) < 0.9 ? 1 : 0, Math.abs(_fn.x) < 0.9 ? 0 : 1, 0).cross(_fn).normalize();
+  _fb.crossVectors(_fn, _ft);
+  const ang = (q) => Math.atan2(
+    (q[0] - _fc.x) * _fb.x + (q[1] - _fc.y) * _fb.y + (q[2] - _fc.z) * _fb.z,
+    (q[0] - _fc.x) * _ft.x + (q[1] - _fc.y) * _ft.y + (q[2] - _fc.z) * _ft.z
+  );
+  const sorted = pts.map((q) => [ang(q), q]).sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+  for (let i = 1; i < sorted.length - 1; i++) {
+    out.push(...sorted[0], ...sorted[i], ...sorted[i + 1]);
+  }
+}
+
+// 倒角长方体：6 个主面 + 12 条棱的斜面 + 8 个角三角，44 个三角形（直角盒 12 个）。
+function chamferBox(w, h, d, b) {
+  const hx = w / 2, hy = h / 2, hz = d / 2;
+  b = Math.min(b, hx * 0.45, hy * 0.45, hz * 0.45);
+  const out = [];
+  const S = [-1, 1];
+  if (b <= 1e-5) {
+    for (let a = 0; a < 3; a++) for (const s of S) {
+      const pts = [];
+      for (const u of S) for (const v of S) {
+        const sg = [0, 0, 0];
+        sg[a] = s; sg[(a + 1) % 3] = u; sg[(a + 2) % 3] = v;
+        pts.push([sg[0] * hx, sg[1] * hy, sg[2] * hz]);
+      }
+      emitConvex(pts, out);
+    }
+    return out;
+  }
+  // 每个角在三个轴向上各有一个点：P(sg, a) 落在 a 轴那一面上
+  const P = (sg, a) => [
+    sg[0] * (a === 0 ? hx : hx - b),
+    sg[1] * (a === 1 ? hy : hy - b),
+    sg[2] * (a === 2 ? hz : hz - b),
+  ];
+  for (let a = 0; a < 3; a++) for (const s of S) {
+    const pts = [];
+    for (const u of S) for (const v of S) {
+      const sg = [0, 0, 0];
+      sg[a] = s; sg[(a + 1) % 3] = u; sg[(a + 2) % 3] = v;
+      pts.push(P(sg, a));
+    }
+    emitConvex(pts, out);
+  }
+  for (let a = 0; a < 3; a++) {
+    const a1 = (a + 1) % 3, a2 = (a + 2) % 3;
+    for (const s1 of S) for (const s2 of S) {
+      const pts = [];
+      for (const s of S) {
+        const sg = [0, 0, 0];
+        sg[a] = s; sg[a1] = s1; sg[a2] = s2;
+        pts.push(P(sg, a1), P(sg, a2));
+      }
+      emitConvex(pts, out);
+    }
+  }
+  for (const sx of S) for (const sy of S) for (const sz of S) {
+    const sg = [sx, sy, sz];
+    emitConvex([P(sg, 0), P(sg, 1), P(sg, 2)], out);
+  }
+  return out;
+}
+
+// 圆柱 / 椭球：用 three 自带几何体生成，再按部件尺寸缩放（applyMatrix4 会正确变换法线）。
+function roundGeometry(part) {
+  let g;
+  if (part.t === "cyl") {
+    const rt = 0.5 * (part.top ? part.top[0] : 1);
+    const rb = 0.5 * (part.bot ? part.bot[0] : 1);
+    g = new THREE.CylinderGeometry(rt, rb, 1, seg(part.n || 8, 5), 1, !!part.open, part.rot || 0);
+    if (part.axis === "z") g.rotateX(Math.PI / 2);
+    else if (part.axis === "x") g.rotateZ(-Math.PI / 2);
+  } else {
+    const cut = part.cut ?? 1;
+    g = new THREE.SphereGeometry(0.5, seg(part.n || 10, 6), seg(part.rows || 7, 4), 0, Math.PI * 2, 0, Math.PI * cut);
+  }
+  g.scale(part.s[0], part.s[1], part.s[2]);
+  const flat = g.toNonIndexed();
+  g.dispose();
+  return flat;
+}
+
 const _pm = new THREE.Matrix4();
 const _pq = new THREE.Quaternion();
 const _pe = new THREE.Euler();
@@ -40,27 +212,38 @@ const _pv = new THREE.Vector3();
 const _ps = new THREE.Vector3(1, 1, 1);
 const _pn = new THREE.Matrix3();
 const _pc = new THREE.Color();
+const _ta = new THREE.Vector3();
+const _tb = new THREE.Vector3();
+const _tc = new THREE.Vector3();
 function partsGeometry(parts) {
   const pos = [];
   const nor = [];
   const col = [];
-  const idx = [];
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
   for (const part of parts) {
-    const [w, h, d] = part.s;
-    const box = new THREE.BoxGeometry(w, h, d);
-    const bp = box.attributes.position;
-    const top = part.top || null;
-    const bot = part.bot || null;
-    if (top || bot) {
-      for (let i = 0; i < bp.count; i++) {
-        const k = bp.getY(i) > 0 ? top : bot;
-        if (!k) continue;
-        bp.setX(i, bp.getX(i) * k[0]);
-        bp.setZ(i, bp.getZ(i) * k[1]);
+    const t = part.t || "box";
+    const h = part.s[1];
+    let lp;
+    let ln = null;
+    if (t === "box") {
+      lp = chamferBox(part.s[0], h, part.s[2], DETAIL ? part.b || 0 : 0);
+      const top = part.top || null;
+      const bot = part.bot || null;
+      if (top || bot) {
+        for (let i = 0; i < lp.length; i += 3) {
+          const k = lp[i + 1] > 0 ? top : bot;
+          if (!k) continue;
+          lp[i] *= k[0];
+          lp[i + 2] *= k[1];
+        }
       }
-      box.computeVertexNormals();
+    } else {
+      const g = roundGeometry(part);
+      lp = g.attributes.position.array;
+      if (!part.flat) ln = g.attributes.normal.array;
+      g.dispose();
     }
-    const bn = box.attributes.normal;
     const r = part.r || [0, 0, 0];
     _pe.set(r[0], r[1], r[2]);
     _pq.setFromEuler(_pe);
@@ -69,27 +252,33 @@ function partsGeometry(parts) {
     _pn.getNormalMatrix(_pm);
     _pc.setHex(part.c);
     const ao = part.ao ?? 0.8;
-    const base = pos.length / 3;
-    const n = new THREE.Vector3();
-    const v = new THREE.Vector3();
-    for (let i = 0; i < bp.count; i++) {
-      const t = (bp.getY(i) + h / 2) / h;
-      const shade = ao + (1 - ao) * t;
-      v.set(bp.getX(i), bp.getY(i), bp.getZ(i)).applyMatrix4(_pm);
-      n.set(bn.getX(i), bn.getY(i), bn.getZ(i)).applyMatrix3(_pn).normalize();
+    const base = pos.length;
+    for (let i = 0; i < lp.length; i += 3) {
+      const tt = clamp01((lp[i + 1] + h / 2) / h);
+      const shade = ao + (1 - ao) * tt;
+      v.set(lp[i], lp[i + 1], lp[i + 2]).applyMatrix4(_pm);
       pos.push(v.x, v.y, v.z);
-      nor.push(n.x, n.y, n.z);
+      if (ln) {
+        n.set(ln[i], ln[i + 1], ln[i + 2]).applyMatrix3(_pn).normalize();
+        nor.push(n.x, n.y, n.z);
+      }
       col.push(_pc.r * shade, _pc.g * shade, _pc.b * shade);
     }
-    const bi = box.index.array;
-    for (let i = 0; i < bi.length; i++) idx.push(base + bi[i]);
-    box.dispose();
+    if (!ln) {
+      // 硬边：每个三角形一个面法线
+      for (let i = base; i < pos.length; i += 9) {
+        _ta.set(pos[i], pos[i + 1], pos[i + 2]);
+        _tb.set(pos[i + 3], pos[i + 4], pos[i + 5]).sub(_ta);
+        _tc.set(pos[i + 6], pos[i + 7], pos[i + 8]).sub(_ta);
+        n.crossVectors(_tb, _tc).normalize();
+        nor.push(n.x, n.y, n.z, n.x, n.y, n.z, n.x, n.y, n.z);
+      }
+    }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-  geo.setIndex(idx);
   geo.computeBoundingSphere();
   return geo;
 }
@@ -788,7 +977,8 @@ export class GameWorld {
     const glow = { pos: [], nor: [], col: [] };
     const baseColor = new THREE.Color();
 
-    for (const b of MAP_BOXES) {
+    // 碰撞盒 + 只画不碰撞的道具细节
+    for (const b of [...MAP_BOXES, ...propDetailBoxes(MAP_BOXES)]) {
       const isGlow = b.solid === false || !b.mat;
       const g = isGlow ? glow : groups[b.mat];
       baseColor.setHex(b.c, THREE.SRGBColorSpace);
@@ -859,8 +1049,9 @@ export class GameWorld {
   }
 
   _makeSoldier(pal, nameColor) {
-    // 每个刚体部件合并成一个顶点色网格：身体 1 + 发光件 1 + 四肢 4 + 枪 1 = 7 次 draw call
-    // （旧版 15 次），细节反而更多：背心弹匣包、护肩、耳罩、护膝、手套、枪托瞄具等。
+    // 每个刚体部件合并成一个顶点色网格：身体 1 + 发光件 1 + 四肢 4 + 枪 1 = 7 次 draw call。
+    // 外形用倒角盒 + 多边形柱 + 低段数椭球拼：圆头盔、护肩、圆柱四肢、护膝护肘、圆枪管与瞄具，
+    // 不再是纯方块；整人约 2.4k 三角形（低画质约 1.4k），draw call 与旧版相同。
     const { suit, vest, skin, boot, gun, gunDark, accent } = pal;
     const suitD = tint(suit, 0.8);
     const vestD = tint(vest, 0.74);
@@ -871,32 +1062,46 @@ export class GameWorld {
     const body = new THREE.Group();
     group.add(body);
 
+    const solid = [
+      // 胯部、腰带、腰包、枪套
+      { s: [0.42, 0.2, 0.25], p: [0, 0.87, 0], c: suitD, ao: 0.68, b: 0.04 },
+      { s: [0.47, 0.07, 0.29], p: [0, 0.95, 0], c: boot, ao: 0.9, b: 0.018 },
+      { s: [0.08, 0.05, 0.02], p: [0, 0.95, -0.15], c: gunDark, ao: 1, b: 0.008 },
+      { s: [0.1, 0.1, 0.07], p: [-0.18, 0.93, -0.14], c: vestD, b: 0.018 },
+      { s: [0.07, 0.17, 0.11], p: [0.255, 0.86, 0.02], c: boot, ao: 0.75, b: 0.02 },
+      // 躯干与防弹背心
+      { s: [0.5, 0.46, 0.27], p: [0, 1.14, 0], c: suit, bot: [0.84, 0.9], ao: 0.7, b: 0.05 },
+      { s: [0.55, 0.36, 0.33], p: [0, 1.18, 0], c: vest, top: [0.94, 0.94], ao: 0.68, b: 0.04 },
+      // 弹匣包（带盖）
+      ...[-0.15, 0, 0.15].flatMap((x) => [
+        { s: [0.12, 0.12, 0.055], p: [x, 1.075, -0.19], c: vestD, b: 0.016 },
+        { s: [0.128, 0.03, 0.066], p: [x, 1.14, -0.193], c: vest, ao: 1, b: 0.008 },
+      ]),
+      // 背包、顶部睡袋卷、电台天线
+      { s: [0.32, 0.3, 0.11], p: [0, 1.17, 0.21], c: vestD, ao: 0.62, b: 0.03 },
+      { t: "cyl", axis: "x", n: 8, s: [0.3, 0.085, 0.085], p: [0, 1.345, 0.2], c: suitD, ao: 0.85 },
+      { t: "cyl", n: 5, s: [0.018, 0.26, 0.018], p: [0.11, 1.46, 0.22], c: gunDark, top: [0.5], ao: 1 },
+      // 护肩：半椭球
+      { t: "sph", n: 8, rows: 5, cut: 0.5, s: [0.21, 0.17, 0.25], p: [-0.31, 1.335, 0], c: vest, ao: 0.85 },
+      { t: "sph", n: 8, rows: 5, cut: 0.5, s: [0.21, 0.17, 0.25], p: [0.31, 1.335, 0], c: vest, ao: 0.85 },
+      // 脖子、头、头盔（穹顶 + 帽檐 + 夜视仪支架 + 侧导轨）、耳罩
+      { t: "cyl", n: 8, s: [0.14, 0.1, 0.14], p: [0, 1.41, 0], c: tint(skin, 0.75), top: [0.9] },
+      { t: "sph", n: 10, rows: 8, s: [0.23, 0.27, 0.25], p: [0, 1.56, 0], c: skin, ao: 0.72 },
+      { t: "sph", n: 12, rows: 6, cut: 0.5, s: [0.34, 0.34, 0.36], p: [0, 1.638, 0.005], c: suit, ao: 0.8 },
+      { t: "cyl", n: 12, s: [0.352, 0.04, 0.372], p: [0, 1.648, 0.005], c: suitD, top: [0.97], ao: 1 },
+      { s: [0.075, 0.05, 0.045], p: [0, 1.73, -0.165], r: [-0.4, 0, 0], c: gunDark, ao: 1, b: 0.01 },
+      { s: [0.02, 0.026, 0.12], p: [-0.16, 1.672, 0.01], c: gunDark, ao: 1 },
+      { s: [0.02, 0.026, 0.12], p: [0.16, 1.672, 0.01], c: gunDark, ao: 1 },
+      { t: "cyl", axis: "x", n: 10, s: [0.05, 0.115, 0.115], p: [-0.142, 1.57, 0.01], c: boot },
+      { t: "cyl", axis: "x", n: 10, s: [0.05, 0.115, 0.115], p: [0.142, 1.57, 0.01], c: boot },
+    ];
+    body.add(new THREE.Mesh(partsGeometry(solid), mat));
     body.add(new THREE.Mesh(partsGeometry([
-      { s: [0.44, 0.2, 0.25], p: [0, 0.87, 0], c: suitD, ao: 0.68 },
-      { s: [0.48, 0.07, 0.28], p: [0, 0.95, 0], c: boot, ao: 0.9 },
-      { s: [0.1, 0.09, 0.06], p: [-0.17, 0.93, -0.14], c: vestD },
-      { s: [0.52, 0.46, 0.27], p: [0, 1.14, 0], c: suit, bot: [0.84, 0.9], ao: 0.7 },
-      { s: [0.56, 0.36, 0.34], p: [0, 1.18, 0], c: vest, top: [0.94, 0.94], ao: 0.68 },
-      { s: [0.13, 0.11, 0.05], p: [-0.15, 1.08, -0.19], c: vestD },
-      { s: [0.13, 0.11, 0.05], p: [0, 1.08, -0.19], c: vestD },
-      { s: [0.13, 0.11, 0.05], p: [0.15, 1.08, -0.19], c: vestD },
-      { s: [0.32, 0.3, 0.1], p: [0, 1.17, 0.2], c: vestD, ao: 0.62 },
-      { s: [0.025, 0.22, 0.025], p: [0.11, 1.42, 0.22], c: gunDark, ao: 1 },
-      { s: [0.17, 0.1, 0.22], p: [-0.3, 1.36, 0], c: vest, top: [0.8, 0.9] },
-      { s: [0.17, 0.1, 0.22], p: [0.3, 1.36, 0], c: vest, top: [0.8, 0.9] },
-      { s: [0.13, 0.08, 0.13], p: [0, 1.4, 0], c: tint(skin, 0.75) },
-      { s: [0.25, 0.27, 0.26], p: [0, 1.56, 0], c: skin, bot: [0.86, 0.9], ao: 0.72 },
-      { s: [0.34, 0.15, 0.35], p: [0, 1.725, 0.005], c: suit, top: [0.76, 0.78], ao: 0.82 },
-      { s: [0.36, 0.05, 0.37], p: [0, 1.655, 0.005], c: suitD, ao: 1 },
-      { s: [0.05, 0.11, 0.11], p: [-0.145, 1.57, 0.01], c: boot },
-      { s: [0.05, 0.11, 0.11], p: [0.145, 1.57, 0.01], c: boot },
-      { s: [0.08, 0.05, 0.04], p: [0, 1.715, -0.18], c: gunDark, ao: 1 },
-    ]), mat));
-    body.add(new THREE.Mesh(partsGeometry([
-      { s: [0.575, 0.035, 0.345], p: [0, 1.33, 0], c: accent, ao: 1 },
-      { s: [0.22, 0.065, 0.02], p: [0, 1.585, -0.14], c: accent, ao: 1 },
-      { s: [0.012, 0.05, 0.1], p: [-0.388, 1.36, 0], c: accent, ao: 1 },
-      { s: [0.012, 0.05, 0.1], p: [0.388, 1.36, 0], c: accent, ao: 1 },
+      { s: [0.565, 0.035, 0.345], p: [0, 1.33, 0], c: accent, ao: 1 },
+      { s: [0.21, 0.06, 0.03], p: [0, 1.585, -0.13], c: accent, ao: 1, b: 0.012 },
+      { s: [0.012, 0.045, 0.1], p: [-0.416, 1.36, 0], c: accent, ao: 1 },
+      { s: [0.012, 0.045, 0.1], p: [0.416, 1.36, 0], c: accent, ao: 1 },
+      { t: "sph", n: 6, rows: 4, s: [0.03, 0.03, 0.03], p: [0, 1.805, 0.07], c: accent, ao: 1 },
     ]), glowMat));
 
     const legs = [];
@@ -904,12 +1109,13 @@ export class GameWorld {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.15, 0.82, 0);
       pivot.add(new THREE.Mesh(partsGeometry([
-        { s: [0.18, 0.42, 0.22], p: [0, -0.2, 0], c: suit, bot: [0.86, 0.88], ao: 0.82 },
-        { s: [0.04, 0.12, 0.1], p: [side * 0.095, -0.2, -0.01], c: vestD },
-        { s: [0.15, 0.13, 0.05], p: [0, -0.44, -0.11], c: vest, ao: 0.85 },
-        { s: [0.15, 0.36, 0.18], p: [0, -0.6, 0], c: suitD, bot: [0.9, 0.9], ao: 0.78 },
-        { s: [0.17, 0.12, 0.27], p: [0, -0.765, -0.035], c: boot, ao: 0.75 },
-        { s: [0.172, 0.03, 0.28], p: [0, -0.81, -0.035], c: tint(boot, 0.6), ao: 1 },
+        { t: "cyl", n: 8, s: [0.19, 0.42, 0.215], p: [0, -0.2, 0], c: suit, bot: [0.84], ao: 0.82 },
+        { s: [0.045, 0.13, 0.11], p: [side * 0.1, -0.2, -0.01], c: vestD, b: 0.012 },
+        { t: "sph", n: 8, rows: 6, s: [0.14, 0.15, 0.065], p: [0, -0.44, -0.088], c: vest, ao: 0.85 },
+        { t: "cyl", n: 8, s: [0.155, 0.36, 0.17], p: [0, -0.6, 0], c: suitD, bot: [0.86], ao: 0.78 },
+        { t: "cyl", n: 8, s: [0.16, 0.1, 0.17], p: [0, -0.7, 0], c: boot, ao: 0.85 },
+        { s: [0.17, 0.12, 0.28], p: [0, -0.765, -0.035], c: boot, ao: 0.75, b: 0.035 },
+        { s: [0.176, 0.03, 0.29], p: [0, -0.81, -0.035], c: tint(boot, 0.6), ao: 1, b: 0.008 },
       ]), mat));
       body.add(pivot);
       legs.push(pivot);
@@ -919,13 +1125,14 @@ export class GameWorld {
     const arms = [];
     for (const side of [-1, 1]) {
       const len = side < 0 ? 0.54 : 0.42;
+      const fore = len - 0.22;
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.36, 1.34, 0);
       pivot.add(new THREE.Mesh(partsGeometry([
-        { s: [0.14, 0.25, 0.15], p: [0, -0.11, 0], c: suit, bot: [0.88, 0.88], ao: 0.85 },
-        { s: [0.12, 0.07, 0.07], p: [0, -0.25, 0.06], c: vest, ao: 0.9 },
-        { s: [0.12, len - 0.24, 0.13], p: [0, -0.24 - (len - 0.24) / 2, 0], c: suitD, ao: 0.85 },
-        { s: [0.11, 0.1, 0.12], p: [0, -len - 0.03, 0], c: boot, ao: 0.9 },
+        { t: "cyl", n: 8, s: [0.145, 0.27, 0.155], p: [0, -0.11, 0], c: suit, bot: [0.88], ao: 0.85 },
+        { t: "sph", n: 8, rows: 5, s: [0.11, 0.1, 0.07], p: [0, -0.25, 0.058], c: vest, ao: 0.9 },
+        { t: "cyl", n: 8, s: [0.125, fore, 0.135], p: [0, -0.24 - fore / 2, 0], c: suitD, bot: [0.84], ao: 0.85 },
+        { s: [0.11, 0.11, 0.125], p: [0, -len - 0.03, 0], c: boot, ao: 0.9, b: 0.03 },
       ]), mat));
       body.add(pivot);
       arms.push(pivot);
@@ -934,14 +1141,16 @@ export class GameWorld {
     const gunGroup = new THREE.Group();
     gunGroup.position.set(0.16, 1.24, -0.34);
     gunGroup.add(new THREE.Mesh(partsGeometry([
-      { s: [0.075, 0.09, 0.36], p: [0, 0, -0.02], c: gun, ao: 0.8 },
-      { s: [0.07, 0.075, 0.24], p: [0, 0.005, -0.32], c: gunDark, ao: 0.85 },
-      { s: [0.03, 0.03, 0.2], p: [0, 0.015, -0.52], c: gunDark, ao: 1 },
-      { s: [0.045, 0.045, 0.05], p: [0, 0.015, -0.6], c: gun, ao: 1 },
-      { s: [0.055, 0.1, 0.2], p: [0, -0.02, 0.25], c: gunDark, bot: [1, 0.8] },
-      { s: [0.05, 0.12, 0.07], p: [0, -0.1, 0.08], r: [-0.3, 0, 0], c: gunDark },
-      { s: [0.055, 0.17, 0.085], p: [0, -0.12, -0.08], r: [0.2, 0, 0], c: gunDark, ao: 0.7 },
-      { s: [0.04, 0.05, 0.11], p: [0, 0.07, -0.04], c: gunDark, ao: 1 },
+      { s: [0.075, 0.09, 0.34], p: [0, 0, -0.02], c: gun, ao: 0.8, b: 0.012 },
+      { t: "cyl", axis: "z", n: 8, rot: Math.PI / 8, flat: true, s: [0.078, 0.078, 0.25], p: [0, 0.005, -0.32], c: gunDark, ao: 0.85 },
+      { t: "cyl", axis: "z", n: 8, s: [0.03, 0.03, 0.2], p: [0, 0.015, -0.52], c: gunDark, ao: 1 },
+      { t: "cyl", axis: "z", n: 8, s: [0.048, 0.048, 0.06], p: [0, 0.015, -0.6], c: gun, ao: 1 },
+      { t: "cyl", axis: "z", n: 8, s: [0.036, 0.036, 0.12], p: [0, 0.015, 0.13], c: gunDark, ao: 1 },
+      { s: [0.055, 0.1, 0.2], p: [0, -0.02, 0.26], c: gunDark, bot: [1, 0.8], b: 0.012 },
+      { s: [0.045, 0.12, 0.065], p: [0, -0.1, 0.08], r: [-0.3, 0, 0], c: gunDark, b: 0.01 },
+      { s: [0.05, 0.17, 0.08], p: [0, -0.12, -0.08], r: [0.2, 0, 0], c: gunDark, ao: 0.7, b: 0.01 },
+      { s: [0.035, 0.025, 0.09], p: [0, 0.055, -0.04], c: gunDark, ao: 1 },
+      { t: "cyl", axis: "z", n: 10, s: [0.048, 0.048, 0.1], p: [0, 0.088, -0.04], c: gunDark, ao: 1 },
       { s: [0.012, 0.04, 0.014], p: [0, 0.055, -0.42], c: gunDark, ao: 1 },
     ]), mat));
     body.add(gunGroup);
@@ -1024,6 +1233,7 @@ export class GameWorld {
     this.soldierGlowMat = basic(0xffffff, { vertexColors: true });
     this.models = [null, null];
     this.outfitIds = [null, null];
+    this.outfits = [null, null];
     for (let slot = 0; slot < 2; slot++) {
       const m = this._makeSoldier(this._soldierPalette(null), ENEMY_NAME_COLOR);
       m.group.visible = false;
@@ -1044,8 +1254,13 @@ export class GameWorld {
     const id = outfit?.id || null;
     if (slot < 0 || slot > 1 || this.outfitIds[slot] === id) return;
     this.outfitIds[slot] = id;
+    this.outfits[slot] = outfit || null;
+    this._rebuildSoldier(slot);
+  }
+
+  _rebuildSoldier(slot) {
     const old = this.models[slot];
-    const m = this._makeSoldier(this._soldierPalette(outfit), ENEMY_NAME_COLOR);
+    const m = this._makeSoldier(this._soldierPalette(this.outfits[slot]), ENEMY_NAME_COLOR);
     if (old) {
       m.group.visible = old.group.visible;
       m.group.position.copy(old.group.position);
@@ -1060,12 +1275,25 @@ export class GameWorld {
     if (this.remoteSlot === slot) this.remoteModel = m;
   }
 
+  /** 低画质用更少段数的角色 / 枪模（外形相同），切换画质时重建 */
+  _applyModelDetail() {
+    const detail = this.qualityMode === "low" ? 0 : 1;
+    if (detail === DETAIL) return;
+    DETAIL = detail;
+    for (let slot = 0; slot < 2; slot++) this._rebuildSoldier(slot);
+    if (this.vmGroup) this._rebuildViewmodel();
+  }
+
   /** 武器涂装：重建第一人称枪模（3 个合并网格，开销很小） */
   setWeaponSkin(skin) {
     const id = skin?.id || null;
     if ((this.weaponSkin?.id || null) === id) return;
     this.weaponSkin = skin || null;
     if (!this.vmGroup) return;
+    this._rebuildViewmodel();
+  }
+
+  _rebuildViewmodel() {
     const old = this.vmGroup;
     const pos = old.position.clone(), rot = old.rotation.clone(), visible = old.visible;
     this.vmScene.remove(old);
@@ -1080,8 +1308,8 @@ export class GameWorld {
   }
 
   _buildViewmodel() {
-    // 每把枪 = 1 个实体网格 + 1 个发光网格（旧版约 14 个网格），细节翻倍：导轨齿、护木散热孔、
-    // 抛壳窗、扳机护圈、红点镜、枪口制退器、手指包裹等，全部烘进顶点色。
+    // 每把枪 = 1 个实体网格 + 1 个发光网格：圆枪管、八角护木、圆筒红点镜和狙击镜（带喇叭口物镜、
+    // 镜环、旋钮）、倒角机匣、圆柱袖子和手指，全部烘进同一网格的几何与顶点色，draw call 不变。
     // 武器涂装（金币商店）：只换枪身 / 深色件 / 发光件三种颜色，几何不变
     const skin = this.weaponSkin || {};
     const GUN = skin.gun ?? COLORS.gun;
@@ -1094,8 +1322,16 @@ export class GameWorld {
     const vmMat = lambert(0xffffff, { vertexColors: true });
     const vmGlow = basic(0xffffff, { vertexColors: true });
 
+    // B = 盒子（extra 里可带 b 倒角 / top / bot / ao），C = 沿 Z 轴的圆柱（枪管、瞄具、护木）
     const B = (w, h, d, c, x, y, z, rx = 0, ry = 0, rz = 0, extra = null) => ({
       s: [w, h, d], p: [x, y, z], r: [rx, ry, rz], c, ...(extra || {}),
+    });
+    const C = (dia, len, c, x, y, z, extra = null) => ({
+      t: "cyl", axis: "z", n: 10, s: [dia, dia, len], p: [x, y, z], c, ...(extra || {}),
+    });
+    // 袖子：沿 Z 的十边柱；手套：倒角盒 + 圆柱手指
+    const S = (w, h, d, x, y, z, rx, ry, rz) => ({
+      t: "cyl", axis: "z", n: 10, s: [w, h, d], p: [x, y, z], r: [rx, ry, rz], c: SLEEVE, bot: [0.9], ao: 0.7,
     });
     const build = (solid, glow) => {
       const g = new THREE.Group();
@@ -1119,112 +1355,132 @@ export class GameWorld {
       return sprite;
     };
     const F = { ao: 1 };
+    const bv = (b, more = null) => ({ b, ...(more || {}) });
 
     // ---------- 步枪 ----------
     const rifle = [
-      B(0.08, 0.055, 0.44, GUN, 0, 0.025, -0.06, 0, 0, 0, { ao: 0.85 }),
-      B(0.07, 0.05, 0.3, tint(GUN, 0.9), 0, -0.025, 0.02),
+      // 上 / 下机匣、抛壳窗盖、顶部导轨
+      B(0.08, 0.055, 0.44, GUN, 0, 0.025, -0.06, 0, 0, 0, bv(0.008, { ao: 0.85 })),
+      B(0.07, 0.05, 0.3, tint(GUN, 0.9), 0, -0.025, 0.02, 0, 0, 0, bv(0.008)),
       B(0.004, 0.022, 0.07, RAIL, 0.042, 0.025, -0.02, 0, 0, 0, F),
       B(0.04, 0.012, 0.4, RAIL, 0, 0.058, -0.12, 0, 0, 0, F),
-      B(0.074, 0.074, 0.3, DARK, 0, 0.008, -0.42, 0, 0, 0, { top: [0.9, 1], ao: 0.75 }),
-      B(0.03, 0.03, 0.24, DARK, 0, 0.018, -0.68, 0, 0, 0, F),
-      B(0.04, 0.045, 0.03, DARK, 0, 0.03, -0.6),
+      // 八角护木（平面朝上）+ 两侧散热槽
+      C(0.08, 0.3, DARK, 0, 0.008, -0.42, { n: 8, rot: Math.PI / 8, flat: true, ao: 0.75 }),
+      // 枪管、导气箍、准星、制退器
+      C(0.03, 0.24, DARK, 0, 0.018, -0.68, F),
+      B(0.04, 0.045, 0.03, DARK, 0, 0.03, -0.6, 0, 0, 0, bv(0.006)),
       B(0.012, 0.05, 0.014, DARK, 0, 0.065, -0.6, 0, 0, 0, F),
-      B(0.048, 0.048, 0.07, GUN, 0, 0.018, -0.83, 0, 0, 0, { ao: 0.9 }),
-      B(0.052, 0.052, 0.012, RAIL, 0, 0.018, -0.815, 0, 0, 0, F),
-      B(0.035, 0.035, 0.12, DARK, 0, 0.01, 0.2, 0, 0, 0, F),
-      B(0.058, 0.1, 0.18, GUN, 0, -0.01, 0.3, 0, 0, 0, { bot: [1, 0.85] }),
-      B(0.062, 0.106, 0.02, RAIL, 0, -0.01, 0.395, 0, 0, 0, F),
-      B(0.05, 0.15, 0.085, DARK, 0, -0.1, 0.02, -0.18, 0, 0, { ao: 0.7 }),
-      B(0.056, 0.02, 0.092, RAIL, 0, -0.174, 0.033, -0.18, 0, 0, F),
+      C(0.048, 0.07, GUN, 0, 0.018, -0.83, { ao: 0.9 }),
+      C(0.054, 0.012, RAIL, 0, 0.018, -0.808, F),
+      B(0.056, 0.012, 0.016, RAIL, 0, 0.018, -0.845, 0, 0, 0, F),
+      // 缓冲管、枪托、托底板
+      C(0.036, 0.12, DARK, 0, 0.01, 0.2, F),
+      B(0.058, 0.1, 0.18, GUN, 0, -0.01, 0.3, 0, 0, 0, bv(0.012, { bot: [1, 0.85] })),
+      B(0.062, 0.106, 0.02, RAIL, 0, -0.01, 0.395, 0, 0, 0, bv(0.006, F)),
+      // 弹匣 + 底板（略带弧度：两段）
+      B(0.05, 0.09, 0.085, DARK, 0, -0.075, 0.015, -0.1, 0, 0, bv(0.01, { ao: 0.75 })),
+      B(0.05, 0.08, 0.085, DARK, 0, -0.145, 0.03, -0.3, 0, 0, bv(0.01, { ao: 0.7 })),
+      B(0.056, 0.02, 0.092, RAIL, 0, -0.188, 0.047, -0.3, 0, 0, bv(0.005, F)),
+      // 扳机护圈、扳机、握把
       B(0.012, 0.012, 0.07, DARK, 0, -0.058, 0.11, 0, 0, 0, F),
       B(0.006, 0.03, 0.008, RAIL, 0, -0.045, 0.1, 0, 0, 0, F),
-      B(0.052, 0.13, 0.075, DARK, 0, -0.09, 0.18, 0.2, 0, 0, { ao: 0.75 }),
+      B(0.052, 0.13, 0.075, DARK, 0, -0.09, 0.18, 0.2, 0, 0, bv(0.014, { ao: 0.75 })),
+      // 红点镜：底座 + 圆筒 + 后照门
       B(0.04, 0.018, 0.08, DARK, 0, 0.073, -0.08, 0, 0, 0, F),
-      B(0.05, 0.048, 0.1, DARK, 0, 0.105, -0.08, 0, 0, 0, { top: [0.9, 0.95], ao: 0.85 }),
-      B(0.03, 0.025, 0.015, DARK, 0, 0.075, 0.08, 0, 0, 0, F),
-      B(0.16, 0.13, 0.28, SLEEVE, 0.11, -0.22, 0.12, 0.3, -0.5, 0.5, { ao: 0.7 }),
-      B(0.13, 0.12, 0.2, SLEEVE, -0.12, -0.18, -0.26, 0.1, 0.55, -0.45, { ao: 0.7 }),
-      B(0.07, 0.08, 0.1, GLOVE, 0, -0.08, 0.15, 0.2),
-      B(0.02, 0.018, 0.06, GLOVE, 0.025, -0.045, 0.1, 0, 0, 0, F),
-      B(0.07, 0.08, 0.1, GLOVE, 0, -0.055, -0.28, 0.1),
-      B(0.082, 0.03, 0.07, tint(GLOVE, 1.18), 0, -0.02, -0.3, 0, 0, 0, F),
+      C(0.05, 0.1, DARK, 0, 0.106, -0.08, { n: 12, ao: 0.85 }),
+      B(0.03, 0.025, 0.015, DARK, 0, 0.075, 0.08, 0, 0, 0, bv(0.004, F)),
+      // 手臂与手套
+      S(0.16, 0.13, 0.3, 0.11, -0.22, 0.12, 0.3, -0.5, 0.5),
+      S(0.13, 0.12, 0.22, -0.12, -0.18, -0.26, 0.1, 0.55, -0.45),
+      B(0.07, 0.08, 0.1, GLOVE, 0, -0.08, 0.15, 0.2, 0, 0, bv(0.02)),
+      C(0.02, 0.06, GLOVE, 0.025, -0.045, 0.1, { n: 6, ...F }),
+      B(0.07, 0.08, 0.1, GLOVE, 0, -0.055, -0.28, 0.1, 0, 0, bv(0.02)),
+      { t: "cyl", axis: "x", n: 8, s: [0.084, 0.032, 0.07], p: [0, -0.02, -0.3], c: tint(GLOVE, 1.18), ao: 1 },
     ];
     for (let i = 0; i < 6; i++) rifle.push(B(0.046, 0.008, 0.014, RAIL, 0, 0.067, -0.29 + i * 0.065, 0, 0, 0, F));
     for (const z of [-0.34, -0.42, -0.5]) {
-      for (const sx of [-1, 1]) rifle.push(B(0.004, 0.02, 0.045, RAIL, sx * 0.0365, 0.004, z, 0, 0, 0, F));
+      for (const sx of [-1, 1]) rifle.push(B(0.006, 0.02, 0.045, RAIL, sx * 0.037, 0.008, z, 0, 0, 0, F));
     }
     this.rifleGroup = build(rifle, [
       B(0.004, 0.008, 0.16, ACC, -0.0415, 0.035, -0.1, 0, 0, 0, F),
-      B(0.036, 0.03, 0.004, LENS, 0, 0.108, -0.131, 0, 0, 0, F),
-      B(0.036, 0.03, 0.004, LENS, 0, 0.108, -0.029, 0, 0, 0, F),
+      C(0.04, 0.004, LENS, 0, 0.106, -0.131, { n: 12, ...F }),
+      C(0.04, 0.004, LENS, 0, 0.106, -0.029, { n: 12, ...F }),
     ]);
     this.vmFlashes = {};
     this.vmFlashes.rifle = addFlash(this.rifleGroup, 0, 0.02, -0.92, 0.34);
 
     // ---------- 手枪 ----------
     const pistol = [
-      B(0.062, 0.058, 0.3, GUN, 0, 0.032, -0.1, 0, 0, 0, { ao: 0.85 }),
+      B(0.062, 0.058, 0.3, GUN, 0, 0.032, -0.1, 0, 0, 0, bv(0.01, { ao: 0.85 })),
       B(0.004, 0.02, 0.06, RAIL, 0.032, 0.04, -0.12, 0, 0, 0, F),
-      B(0.054, 0.038, 0.24, DARK, 0, -0.013, -0.12, 0, 0, 0, { ao: 0.85 }),
-      B(0.03, 0.03, 0.03, RAIL, 0, 0.03, -0.255, 0, 0, 0, F),
+      B(0.054, 0.038, 0.24, DARK, 0, -0.013, -0.12, 0, 0, 0, bv(0.008, { ao: 0.85 })),
+      C(0.028, 0.03, RAIL, 0, 0.03, -0.255, F),
+      C(0.014, 0.006, 0x101114, 0, 0.03, -0.272, { n: 8, ...F }),
       B(0.04, 0.012, 0.06, RAIL, 0, -0.035, -0.2, 0, 0, 0, F),
-      B(0.05, 0.16, 0.085, DARK, 0, -0.1, 0.02, -0.2, 0, 0, { ao: 0.7 }),
-      B(0.054, 0.1, 0.06, RAIL, 0, -0.1, 0.02, -0.2, 0, 0, F),
-      B(0.054, 0.018, 0.09, RAIL, 0, -0.178, 0.036, -0.2, 0, 0, F),
-      B(0.01, 0.01, 0.06, DARK, 0, -0.045, -0.06, 0, 0, 0, F),
+      B(0.05, 0.16, 0.085, DARK, 0, -0.1, 0.02, -0.2, 0, 0, bv(0.016, { ao: 0.7 })),
+      B(0.054, 0.1, 0.06, RAIL, 0, -0.1, 0.02, -0.2, 0, 0, bv(0.01, F)),
+      B(0.054, 0.018, 0.09, RAIL, 0, -0.178, 0.036, -0.2, 0, 0, bv(0.006, F)),
+      { t: "cyl", axis: "x", n: 8, s: [0.054, 0.024, 0.024], p: [0, -0.045, -0.06], c: DARK, open: true, ...F },
       B(0.005, 0.025, 0.008, RAIL, 0, -0.04, -0.045, 0, 0, 0, F),
       B(0.04, 0.016, 0.016, DARK, 0, 0.069, 0.035, 0, 0, 0, F),
       B(0.01, 0.016, 0.012, DARK, 0, 0.069, -0.235, 0, 0, 0, F),
-      B(0.012, 0.022, 0.03, DARK, 0, 0.03, 0.06, 0, 0, 0, F),
-      B(0.14, 0.12, 0.22, SLEEVE, 0.09, -0.2, 0.1, 0.3, -0.5, 0.5, { ao: 0.7 }),
-      B(0.12, 0.11, 0.18, SLEEVE, -0.1, -0.17, -0.05, 0.1, 0.55, -0.45, { ao: 0.7 }),
-      B(0.065, 0.075, 0.09, GLOVE, 0, -0.08, 0.03),
-      B(0.075, 0.05, 0.06, tint(GLOVE, 1.18), 0, -0.1, 0.0),
-      B(0.02, 0.016, 0.05, GLOVE, 0.026, -0.03, -0.04, 0, 0, 0, F),
+      B(0.012, 0.022, 0.03, DARK, 0, 0.03, 0.06, 0, 0, 0, bv(0.004, F)),
+      S(0.14, 0.12, 0.24, 0.09, -0.2, 0.1, 0.3, -0.5, 0.5),
+      S(0.12, 0.11, 0.2, -0.1, -0.17, -0.05, 0.1, 0.55, -0.45),
+      B(0.065, 0.075, 0.09, GLOVE, 0, -0.08, 0.03, 0, 0, 0, bv(0.02)),
+      { t: "cyl", axis: "x", n: 8, s: [0.075, 0.05, 0.06], p: [0, -0.1, 0.0], c: tint(GLOVE, 1.18) },
+      C(0.02, 0.05, GLOVE, 0.026, -0.03, -0.04, { n: 6, ...F }),
     ];
     for (const z of [0.0, 0.016, 0.032]) pistol.push(B(0.065, 0.04, 0.006, RAIL, 0, 0.036, z, 0, 0, 0, F));
     this.pistolGroup = build(pistol, [
-      B(0.007, 0.007, 0.003, ACC, -0.012, 0.07, 0.044, 0, 0, 0, F),
-      B(0.007, 0.007, 0.003, ACC, 0.012, 0.07, 0.044, 0, 0, 0, F),
-      B(0.007, 0.007, 0.003, ACC, 0, 0.072, -0.242, 0, 0, 0, F),
+      { t: "sph", n: 6, rows: 4, s: [0.008, 0.008, 0.004], p: [-0.012, 0.07, 0.044], c: ACC, ...F },
+      { t: "sph", n: 6, rows: 4, s: [0.008, 0.008, 0.004], p: [0.012, 0.07, 0.044], c: ACC, ...F },
+      { t: "sph", n: 6, rows: 4, s: [0.008, 0.008, 0.004], p: [0, 0.072, -0.242], c: ACC, ...F },
       B(0.003, 0.006, 0.12, ACC, -0.0325, 0.032, -0.12, 0, 0, 0, F),
     ]);
     this.vmFlashes.pistol = addFlash(this.pistolGroup, 0, 0.02, -0.36, 0.28);
 
     // ---------- 狙击枪 ----------
     this.sniperGroup = build([
-      B(0.075, 0.09, 0.72, GUN, 0, 0, -0.1, 0, 0, 0, { ao: 0.8 }),
-      B(0.06, 0.085, 0.3, GUN, 0, -0.005, 0.34, 0, 0, 0, { bot: [1, 0.85] }),
-      B(0.064, 0.09, 0.02, RAIL, 0, -0.005, 0.5, 0, 0, 0, F),
-      B(0.05, 0.035, 0.18, tint(GUN, 1.1), 0, 0.06, 0.3, 0, 0, 0, { ao: 0.9 }),
-      B(0.028, 0.028, 0.72, DARK, 0, 0.015, -0.78, 0, 0, 0, F),
-      B(0.05, 0.05, 0.1, GUN, 0, 0.015, -1.17, 0, 0, 0, { ao: 0.9 }),
-      B(0.056, 0.024, 0.03, RAIL, 0, 0.015, -1.17, 0, 0, 0, F),
-      B(0.045, 0.06, 0.18, DARK, 0, 0.09, -0.2),
-      B(0.055, 0.055, 0.38, DARK, 0, 0.135, -0.26, 0, 0, 0, { ao: 0.9 }),
-      B(0.072, 0.072, 0.08, DARK, 0, 0.135, -0.48, 0, 0, 0, { ao: 0.85 }),
-      B(0.066, 0.066, 0.06, DARK, 0, 0.135, -0.05, 0, 0, 0, { ao: 0.85 }),
-      B(0.07, 0.026, 0.03, RAIL, 0, 0.112, -0.34, 0, 0, 0, F),
-      B(0.07, 0.026, 0.03, RAIL, 0, 0.112, -0.17, 0, 0, 0, F),
-      B(0.032, 0.028, 0.032, RAIL, 0, 0.175, -0.26, 0, 0, 0, F),
-      B(0.028, 0.032, 0.032, RAIL, 0.04, 0.135, -0.26, 0, 0, 0, F),
-      B(0.055, 0.1, 0.1, DARK, 0, -0.09, 0.06, -0.16),
-      B(0.05, 0.045, 0.09, DARK, 0.06, 0.02, 0.06),
-      B(0.07, 0.02, 0.02, DARK, 0.08, 0.03, 0.08, 0, 0, 0, F),
-      B(0.032, 0.032, 0.032, RAIL, 0.115, 0.02, 0.08, 0, 0, 0, F),
-      B(0.05, 0.12, 0.07, DARK, 0, -0.09, -0.12, 0, 0, 0, { ao: 0.7 }),
+      // 枪身、枪托、托腮板
+      B(0.075, 0.09, 0.72, GUN, 0, 0, -0.1, 0, 0, 0, bv(0.014, { ao: 0.8 })),
+      B(0.06, 0.085, 0.3, GUN, 0, -0.005, 0.34, 0, 0, 0, bv(0.014, { bot: [1, 0.85] })),
+      B(0.064, 0.09, 0.02, RAIL, 0, -0.005, 0.5, 0, 0, 0, bv(0.006, F)),
+      B(0.05, 0.035, 0.18, tint(GUN, 1.1), 0, 0.06, 0.3, 0, 0, 0, bv(0.012, { ao: 0.9 })),
+      // 锥形枪管 + 制退器
+      C(0.03, 0.72, DARK, 0, 0.015, -0.78, { top: [1.15], bot: [0.85], ...F }),
+      C(0.05, 0.1, GUN, 0, 0.015, -1.17, { ao: 0.9 }),
+      B(0.058, 0.016, 0.02, RAIL, 0, 0.015, -1.15, 0, 0, 0, F),
+      B(0.058, 0.016, 0.02, RAIL, 0, 0.015, -1.19, 0, 0, 0, F),
+      // 瞄准镜：底座、主镜筒、物镜喇叭口、目镜、镜环、调节旋钮
+      B(0.045, 0.06, 0.18, DARK, 0, 0.09, -0.2, 0, 0, 0, bv(0.008)),
+      C(0.05, 0.38, DARK, 0, 0.135, -0.26, { n: 12, ao: 0.9 }),
+      C(0.074, 0.1, DARK, 0, 0.135, -0.47, { n: 12, top: [0.68], ao: 0.85 }),
+      C(0.064, 0.07, DARK, 0, 0.135, -0.05, { n: 12, bot: [0.8], ao: 0.85 }),
+      C(0.06, 0.026, RAIL, 0, 0.135, -0.34, { n: 12, ...F }),
+      C(0.06, 0.026, RAIL, 0, 0.135, -0.17, { n: 12, ...F }),
+      { t: "cyl", n: 10, s: [0.034, 0.03, 0.034], p: [0, 0.172, -0.26], c: RAIL, ao: 1 },
+      { t: "cyl", axis: "x", n: 10, s: [0.03, 0.034, 0.034], p: [0.04, 0.135, -0.26], c: RAIL, ao: 1 },
+      // 握把、拉机柄（圆杆 + 球头）
+      B(0.055, 0.1, 0.1, DARK, 0, -0.09, 0.06, -0.16, 0, 0, bv(0.014)),
+      B(0.05, 0.045, 0.09, DARK, 0.06, 0.02, 0.06, 0, 0, 0, bv(0.01)),
+      { t: "cyl", axis: "x", n: 8, s: [0.07, 0.018, 0.018], p: [0.08, 0.03, 0.08], c: DARK, ao: 1 },
+      { t: "sph", n: 8, rows: 6, s: [0.036, 0.036, 0.036], p: [0.118, 0.026, 0.08], c: RAIL, ao: 1 },
+      // 弹匣、扳机、收起的两脚架
+      B(0.05, 0.12, 0.07, DARK, 0, -0.09, -0.12, 0, 0, 0, bv(0.01, { ao: 0.7 })),
       B(0.012, 0.012, 0.08, DARK, 0, -0.058, 0.0, 0, 0, 0, F),
-      B(0.014, 0.014, 0.24, RAIL, -0.022, -0.055, -0.5, 0, 0, 0, F),
-      B(0.014, 0.014, 0.24, RAIL, 0.022, -0.055, -0.5, 0, 0, 0, F),
-      B(0.16, 0.13, 0.28, SLEEVE, 0.11, -0.22, 0.14, 0.3, -0.5, 0.5, { ao: 0.7 }),
-      B(0.13, 0.12, 0.2, SLEEVE, -0.12, -0.18, -0.32, 0.1, 0.55, -0.45, { ao: 0.7 }),
-      B(0.07, 0.08, 0.1, GLOVE, 0, -0.08, 0.16, 0.2),
-      B(0.07, 0.08, 0.1, GLOVE, 0, -0.055, -0.34, 0.1),
-      B(0.084, 0.03, 0.07, tint(GLOVE, 1.18), 0, -0.03, -0.35, 0, 0, 0, F),
+      C(0.014, 0.24, RAIL, -0.022, -0.055, -0.5, { n: 6, ...F }),
+      C(0.014, 0.24, RAIL, 0.022, -0.055, -0.5, { n: 6, ...F }),
+      B(0.06, 0.02, 0.03, RAIL, 0, -0.05, -0.37, 0, 0, 0, bv(0.005, F)),
+      // 手臂与手套
+      S(0.16, 0.13, 0.3, 0.11, -0.22, 0.14, 0.3, -0.5, 0.5),
+      S(0.13, 0.12, 0.22, -0.12, -0.18, -0.32, 0.1, 0.55, -0.45),
+      B(0.07, 0.08, 0.1, GLOVE, 0, -0.08, 0.16, 0.2, 0, 0, bv(0.02)),
+      B(0.07, 0.08, 0.1, GLOVE, 0, -0.055, -0.34, 0.1, 0, 0, bv(0.02)),
+      { t: "cyl", axis: "x", n: 8, s: [0.086, 0.032, 0.07], p: [0, -0.03, -0.35], c: tint(GLOVE, 1.18), ao: 1 },
     ], [
-      B(0.06, 0.06, 0.004, LENS, 0, 0.135, -0.522, 0, 0, 0, F),
-      B(0.054, 0.054, 0.004, LENS, 0, 0.135, -0.019, 0, 0, 0, F),
+      C(0.064, 0.004, LENS, 0, 0.135, -0.522, { n: 12, ...F }),
+      C(0.056, 0.004, LENS, 0, 0.135, -0.014, { n: 12, ...F }),
       B(0.003, 0.008, 0.3, ACC, -0.039, 0.02, -0.1, 0, 0, 0, F),
     ]);
     this.vmFlashes.sniper = addFlash(this.sniperGroup, 0, 0.015, -1.25, 0.55);
@@ -1343,6 +1599,7 @@ export class GameWorld {
   setQuality(mode) {
     this.qualityMode = ["high", "low", "auto"].includes(mode) ? mode : "auto";
     this.resScale = 1;
+    this._applyModelDetail();
     this.applyResolution();
     return this.qualityMode;
   }
