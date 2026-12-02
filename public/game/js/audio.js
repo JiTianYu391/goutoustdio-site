@@ -458,6 +458,51 @@ export class GameAudio {
     this._tone({ freq: high ? 1040 : 780, dur: 0.07, gain: 0.06, type: "sine" });
   }
 
+  // ---- 技能音效（全部程序合成，没有音频文件）----
+  // pan / gain / dist 用于对手施放：远处更闷更小
+  abilityDash({ pan = 0, gain = 1, dist = 0 } = {}) {
+    const lp = dist > 0 ? Math.max(900, 9000 - dist * 160) : 0;
+    const wet = Math.min(0.5, dist * 0.012);
+    this._noise({ dur: 0.22, gain: 0.16 * gain, freq: 1800, q: 0.6, pan, playbackRate: 1.6, lp, wet, attack: 0.02 });
+    this._noise({ dur: 0.16, gain: 0.08 * gain, freq: 420, q: 0.7, type: "lowpass", pan, lp, wet });
+    this._tone({ freq: 520, to: 180, dur: 0.18, gain: 0.03 * gain, type: "triangle", pan, lp, wet });
+  }
+
+  abilityHeal({ pan = 0, gain = 1, dist = 0 } = {}) {
+    const lp = dist > 0 ? Math.max(900, 9000 - dist * 160) : 0;
+    const wet = Math.min(0.5, 0.15 + dist * 0.012);
+    this._tone({ freq: 523, to: 784, dur: 0.32, gain: 0.05 * gain, type: "sine", pan, lp, wet });
+    this._tone({ freq: 659, to: 1047, dur: 0.38, gain: 0.035 * gain, type: "sine", pan, delay: 0.07, lp, wet });
+    this._noise({ dur: 0.3, gain: 0.025 * gain, freq: 5200, q: 1.2, pan, lp, wet, attack: 0.05 });
+  }
+
+  abilityShield({ pan = 0, gain = 1, dist = 0 } = {}) {
+    const lp = dist > 0 ? Math.max(900, 9000 - dist * 160) : 0;
+    const wet = Math.min(0.5, 0.1 + dist * 0.012);
+    this._tone({ freq: 110, to: 220, dur: 0.42, gain: 0.07 * gain, type: "sawtooth", pan, lp: lp || 1400, wet });
+    this._tone({ freq: 880, to: 1320, dur: 0.3, gain: 0.025 * gain, type: "sine", pan, delay: 0.05, lp, wet });
+    this._noise({ dur: 0.35, gain: 0.04 * gain, freq: 2400, q: 2.5, pan, lp, wet, attack: 0.08 });
+  }
+
+  // 护盾挡下子弹：清脆的“叮”，让双方都能听出打在护盾上
+  shieldHit(pan = 0, gain = 1) {
+    this._tone({ freq: 1500, to: 1100, dur: 0.09, gain: 0.05 * gain, type: "square", pan, lp: 4200 });
+    this._noise({ dur: 0.06, gain: 0.05 * gain, freq: 3600, q: 3, pan });
+  }
+
+  shieldBreak() {
+    this._noise({ dur: 0.3, gain: 0.1, freq: 2600, q: 0.8, playbackRate: 0.8 });
+    this._tone({ freq: 900, to: 220, dur: 0.28, gain: 0.04, type: "triangle" });
+  }
+
+  abilityReady() {
+    this._tone({ freq: 880, to: 1175, dur: 0.1, gain: 0.025, type: "sine" });
+  }
+
+  abilityDenied() {
+    this._tone({ freq: 220, to: 180, dur: 0.07, gain: 0.04, type: "square", lp: 1600 });
+  }
+
   spawn() {
     this._tone({ freq: 300, to: 620, dur: 0.18, gain: 0.06, type: "sine" });
   }

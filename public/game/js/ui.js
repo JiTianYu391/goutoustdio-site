@@ -67,7 +67,20 @@ export class UI {
       menuButtons: [ $("btn-quick"), $("btn-create"), $("btn-practice") ],
       weaponSlots: Array.from(document.querySelectorAll("#weapon-slots [data-slot]")),
       menuFoot: $("menu-foot"),
+      abilities: $("abilities"),
+      shieldValue: $("shield-value"),
+      shieldFill: $("shield-fill"),
+      shieldEdge: $("shield-edge"),
     };
+    // 技能栏每格的元素只查一次
+    this.abSlots = new Map();
+    for (const btn of this.el.abilities?.querySelectorAll(".ab") || []) {
+      this.abSlots.set(btn.dataset.id, {
+        btn,
+        cd: btn.querySelector(".ab-cd"),
+        ch: btn.querySelector(".ab-ch"),
+      });
+    }
     // HUD 写入缓存：快照 30Hz、渲染每帧都会调用 setter，值没变就不碰 DOM，
     // 避免无谓的样式重算 / 重排（移动端和集显上很明显）。
     this._cache = Object.create(null);
@@ -301,6 +314,56 @@ export class UI {
     this.el.hpFill.classList.toggle("low", v <= 30);
     this.el.hpValue.classList.toggle("low", v <= 30);
     this.el.lowHp.classList.toggle("on", v > 0 && v <= 30);
+  }
+
+  /**
+   * 技能栏。states: { id: { ready, charges, max, left, frac, active } }。
+   * 每帧都会调用，按 0.1 秒精度比对缓存，冷却中每格每秒最多改 10 次 DOM。
+   */
+  setAbilities(states) {
+    for (const [id, slot] of this.abSlots) {
+      const st = states[id];
+      if (!st) continue;
+      const cooling = st.left > 0;
+      const sig = `${st.charges}|${cooling ? st.left.toFixed(1) : ""}|${st.active ? 1 : 0}`;
+      if (!this._changed(`ab:${id}`, sig)) continue;
+      const b = slot.btn;
+      b.classList.toggle("cooling", cooling && !st.ready);
+      b.classList.toggle("recharging", cooling && st.ready);
+      b.classList.toggle("empty", !st.ready);
+      b.classList.toggle("ready", st.ready && !st.active);
+      b.classList.toggle("active", !!st.active);
+      b.style.setProperty("--p", cooling ? st.frac.toFixed(3) : "1");
+      slot.cd.textContent = cooling && !st.ready ? Math.ceil(st.left).toString() : "";
+      slot.ch.textContent = st.max > 1 ? String(st.charges) : "";
+    }
+  }
+
+  /** 技能按键反馈：kind = "flash"（放出）/ "denied"（冷却中按了） */
+  pulseAbility(id, kind = "flash") {
+    const slot = this.abSlots.get(id);
+    if (!slot) return;
+    const b = slot.btn;
+    b.classList.remove("flash", "denied");
+    // 强制重启动画：读一次布局属性。只在按键时发生，不在每帧里。
+    void b.offsetWidth;
+    b.classList.add(kind);
+  }
+
+  setShield(value) {
+    const v = Math.max(0, Math.round(value || 0));
+    if (!this._changed("shield", v)) return;
+    if (this.el.shieldValue) this.el.shieldValue.textContent = v > 0 ? `+${v}` : "";
+    if (this.el.shieldFill) this.el.shieldFill.style.width = `${Math.min(100, v)}%`;
+  }
+
+  /** 屏幕边缘提示：mode = "shield" / "heal" / "" */
+  setBuffEdge(mode) {
+    if (!this._changed("buffEdge", mode)) return;
+    const el = this.el.shieldEdge;
+    if (!el) return;
+    el.classList.toggle("on", mode === "shield");
+    el.classList.toggle("heal", mode === "heal");
   }
 
   setAmmo({ weapon, mag, reserve, magSize, reload }) {

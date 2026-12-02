@@ -28,6 +28,16 @@ import {
   serializePlayer,
 } from "../../public/game/js/shared.js";
 import { COSMETIC_BY_ID, DEFAULT_LOADOUT } from "../../public/game/js/cosmetics.js";
+import {
+  activateAbility,
+  abilityIdFromIndex,
+  canActivate,
+  tickAbilities,
+  absorbDamage,
+  clearEffects,
+  serializeAbilities,
+  serializeDash,
+} from "../../public/game/js/abilities.js";
 
 const BOT_NAME = "训练机器人";
 const DISCONNECT_GRACE = 15000;
@@ -391,6 +401,7 @@ export class Room {
         if (!p) continue;
         if (p.reloadEnd > 0 && this.time >= p.reloadEnd) this.finishReload(p);
         if (!p.alive && this.time >= p.respawnAt) this.respawn(p);
+        if (p.alive) this.tickAbilities(p);
         if (p.alive) {
           if (p.bot) this.botStep(p);
           else this.humanStep(p);
@@ -441,6 +452,8 @@ export class Room {
       }
     }
     if (!frame.idle && frame.reload) this.startReload(p);
+    // 技能在移动之前结算：冲刺当帧就生效，和客户端预测的顺序一致
+    if (!frame.idle && frame.ab) this.useAbility(p, abilityIdFromIndex(frame.ab), frame);
 
     stepPlayer(p, frame, TICK_DT);
     p.lastInputYaw = p.yaw;
@@ -454,6 +467,21 @@ export class Room {
     } else {
       p.prevFire = false;
     }
+  }
+
+  tickAbilities(p) {
+    const events = tickAbilities(p, TICK_DT, true);
+    for (const e of events) {
+      if (e === "regen_end" || e === "shield_end") this.pushEvent({ type: "ability_end", by: p.slot, id: e === "regen_end" ? "heal" : "shield" });
+    }
+  }
+
+  useAbility(p, id, input) {
+    if (!id || !p.alive || this.state !== "live") return false;
+    const ev = activateAbility(p, id, input);
+    if (!ev) return false;
+    this.pushEvent(ev);
+    return true;
   }
 
   startReload(p) {
@@ -551,7 +579,8 @@ export class Room {
     if (!target.alive) return;
     let dmg = damageFor(part, weapon.id);
     if (shooter.bot) dmg = Math.max(1, Math.round(dmg * 0.75));
-    target.hp = Math.max(0, target.hp - dmg);
+    const { hpDamage, absorbed } = absorbDamage(target, dmg);
+    target.hp = Math.max(0, target.hp - hpDamage);
     target.lastHurtAt = this.time;
     target.lastHurtBy = shooter.slot;
     const sEye = eyePosition(shooter);
@@ -561,7 +590,9 @@ export class Room {
       target: target.slot,
       part,
       dmg,
-      hp: target.hp,
+      hp: Math.ceil(target.hp),
+      sh: absorbed > 0 ? Math.round(target.fx.shieldHp) : undefined,
+      absorbed: absorbed > 0 ? Math.round(absorbed) : undefined,
       at: [point.x, point.y, point.z],
       from: [+sEye.x.toFixed(2), +sEye.y.toFixed(2), +sEye.z.toFixed(2)],
     });
@@ -576,6 +607,7 @@ export class Room {
       target.vz = 0;
       target.speed = 0;
       target.spray = 0;
+      clearEffects(target);
       shooter.kills++;
       this.pushEvent({
         type: "kill",
@@ -686,7 +718,9 @@ export class Room {
           rtt: +(p.rtt || 0.08).toFixed(3),
           reload: p.reloadEnd > this.time ? +(p.reloadEnd - this.time).toFixed(2) : 0,
           respawn: p.alive ? 0 : Math.max(0, +(p.respawnAt - this.time).toFixed(2)),
-          armor: 0,
+          armor: Math.round(p.fx?.shield > 0 ? p.fx.shieldHp : 0),
+          ab: serializeAbilities(p),
+          dash: serializeDash(p),
         },
         events,
       });
@@ -851,10 +885,35 @@ export class Room {
 
     if (wantFire || this.time < bs.burstEnd) keys |= KEY.WALK;
 
+    this.botAbilities(p, enemy, keys);
+
     const seq = ++p.botSeq;
     stepPlayer(p, { keys, yaw: p.yaw, pitch: p.pitch }, TICK_DT);
     if (wantFire) this.tryFire(p, seq);
     if (p.reloadEnd > 0 && this.time >= p.reloadEnd) this.finishReload(p);
+  }
+
+  // 机器人用技能：简单规则，强度和它的枪法一样“陪练级”。
+  botAbilities(p, enemy, keys) {
+    const bs = p.botState;
+    if (!bs || this.time < (bs.abilityThinkAt || 0)) return;
+    bs.abilityThinkAt = this.time + 0.25; // 每秒想 4 次，开销可以忽略
+    const hurtRecently = this.time - (p.lastHurtAt || -10) < 0.4;
+    // 被打中且血量不高：开护盾
+    if (hurtRecently && p.hp < 70 && canActivate(p, "shield") && Math.random() < 0.6) {
+      this.useAbility(p, "shield", { keys, yaw: p.yaw });
+      return;
+    }
+    // 没看到敌人时补血
+    if (!bs.hadLos && p.hp < 60 && canActivate(p, "heal")) {
+      this.useAbility(p, "heal", { keys, yaw: p.yaw });
+      return;
+    }
+    // 交火中被打：偶尔侧向冲刺躲枪
+    if (enemy?.alive && bs.hadLos && hurtRecently && canActivate(p, "dash") && Math.random() < 0.3) {
+      const side = bs.strafe > 0 ? KEY.RIGHT : KEY.LEFT;
+      this.useAbility(p, "dash", { keys: side, yaw: p.yaw });
+    }
   }
 
   avoid(p, mx, mz) {

@@ -16,7 +16,7 @@ const STICK_ZONE = 0.42;     // 左侧 42% 屏宽为摇杆区
 const MOVE_MASK = KEY.FORWARD | KEY.BACK | KEY.LEFT | KEY.RIGHT | KEY.WALK;
 
 export class TouchControls {
-  constructor(root, input, { slots = null, onPause = null } = {}) {
+  constructor(root, input, { slots = null, abilities = null, onPause = null } = {}) {
     this.root = root;
     this.input = input;
     this.onPause = onPause;
@@ -48,6 +48,17 @@ export class TouchControls {
         this.input.aimHeld = false;
       }, { passive: false });
       slots.addEventListener("contextmenu", (e) => e.preventDefault());
+    }
+    // 技能栏在触屏下直接当按钮用（和换枪条一样），不额外加触屏按钮
+    if (abilities) {
+      abilities.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "mouse" || !this.input.enabled) return;
+        const btn = e.target.closest?.("[data-ab]");
+        if (!btn) return;
+        e.preventDefault();
+        this.input.abilityPressed = Number(btn.dataset.ab) || 0;
+      }, { passive: false });
+      abilities.addEventListener("contextmenu", (e) => e.preventDefault());
     }
 
     const prev = input.onClear;

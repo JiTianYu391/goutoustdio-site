@@ -1786,6 +1786,23 @@ export class GameWorld {
   }
 
   _buildEffects() {
+    // 对手开护盾时的护罩：一个 80 面的二十面体细分球，平时隐藏（不占 draw call），开盾时只多 1 次 draw call
+    this.shieldBubble = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.62, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0x7fd0ff,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.shieldBubble.scale.set(1, 1.55, 1);
+    this.shieldBubble.visible = false;
+    this.shieldBubble.frustumCulled = false;
+    this.scene.add(this.shieldBubble);
+    this.shieldPhase = 0;
+
     const tracerGeo = new THREE.BoxGeometry(1, 1, 1);
     this.tracerPool = [];
     for (let i = 0; i < 18; i++) {
@@ -1907,6 +1924,7 @@ export class GameWorld {
     if (mode === "menu") {
       this.vmGroup.visible = false;
       for (const m of this.models) if (m) m.group.visible = false;
+      if (this.shieldBubble) this.shieldBubble.visible = false;
       this.remoteModel = null;
       this.remoteSlot = -1;
       this.adsMix = 0;
@@ -1970,6 +1988,7 @@ export class GameWorld {
 
   setRemote(remote, dt = 0.016) {
     if (!remote) {
+      if (this.shieldBubble) this.shieldBubble.visible = false;
       if (this.remoteModel) this.remoteModel.group.visible = false;
       this.remoteModel = null;
       this.remoteSlot = -1;
@@ -2021,6 +2040,25 @@ export class GameWorld {
       model.flashTime -= dt;
       if (model.flashTime <= 0) model.flash.visible = false;
     }
+
+    const bubble = this.shieldBubble;
+    if (bubble) {
+      const on = remote.alive !== false && remote.shield > 0;
+      bubble.visible = on;
+      if (on) {
+        this.shieldPhase += dt * 4;
+        bubble.position.set(remote.x, remote.y + (remote.crouch ? 0.62 : 0.92), remote.z);
+        bubble.scale.y = remote.crouch ? 1.05 : 1.55;
+        bubble.rotation.y += dt * 0.8;
+        // 护盾越少越淡，让开枪的一方能看出快打破了
+        bubble.material.opacity = (0.07 + 0.11 * Math.min(1, remote.shield / 50)) * (0.85 + 0.15 * Math.sin(this.shieldPhase));
+      }
+    }
+  }
+
+  // 自己冲刺时视野瞬间拉宽一点再回弹（updateCamera 每帧会平滑回目标 FOV，不额外开销）
+  dashKick() {
+    this.fovCurrent = Math.min(120, this.fovCurrent + 7);
   }
 
   flashRemote() {

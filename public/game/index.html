@@ -111,6 +111,7 @@
                 <span><kbd>右键</kbd> 开镜</span>
                 <span><kbd>R</kbd> 换弹</span>
                 <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 换枪</span>
+                <span><kbd>Q</kbd> 冲刺 · <kbd>E</kbd> 急救 · <kbd>F</kbd> 护盾</span>
                 <span><kbd>Ctrl</kbd> 蹲下</span>
                 <span><kbd>Shift</kbd> 静步</span>
                 <span><kbd>Space</kbd> 跳跃</span>
@@ -184,9 +185,24 @@
           <div class="vital-row">
             <svg class="icon heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 7 3.5C19 15.6 12 20 12 20z"/></svg>
             <span id="hp-value">100</span>
+            <span id="shield-value" class="shield-value" aria-label="护盾"></span>
           </div>
-          <div class="meter"><i id="hp-fill" class="hp-fill"></i></div>
+          <div class="meter"><i id="hp-fill" class="hp-fill"></i><i id="shield-fill" class="shield-fill"></i></div>
           <span class="vital-label">生命值</span>
+        </div>
+        <div id="abilities" class="abilities" role="group" aria-label="技能">
+          <button type="button" class="ab" data-ab="1" data-id="dash" aria-label="冲刺（Q）">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h9M4 7.5h6M4 16.5h6M13 6l6 6-6 6"/></svg>
+            <b class="ab-key">Q</b><i class="ab-cd"></i><em class="ab-ch"></em><span class="ab-name">冲刺</span>
+          </button>
+          <button type="button" class="ab" data-ab="2" data-id="heal" aria-label="急救（E）">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <b class="ab-key">E</b><i class="ab-cd"></i><em class="ab-ch"></em><span class="ab-name">急救</span>
+          </button>
+          <button type="button" class="ab" data-ab="3" data-id="shield" aria-label="护盾（F）">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.4-3 7.8-7 9.5-4-1.7-7-5.1-7-9.5V6z"/></svg>
+            <b class="ab-key">F</b><i class="ab-cd"></i><em class="ab-ch"></em><span class="ab-name">护盾</span>
+          </button>
         </div>
         <div class="ammo">
           <div id="weapon-slots" class="weapon-slots">
@@ -206,6 +222,7 @@
       <div id="center-status" class="center-status"></div>
       <div id="damage-flash" class="damage-flash"></div>
       <div id="low-hp" class="low-hp"></div>
+      <div id="shield-edge" class="shield-edge"></div>
 
       <div id="scoreboard" class="scoreboard hidden">
         <div class="scoreboard-head"><span>代号</span><span>击杀</span><span>死亡</span><span>延迟</span></div>
@@ -242,7 +259,7 @@
         <p class="rotate-hint">横屏游玩体验更佳</p>
       </div>
 
-      <div id="hint-bar" class="hint-bar">WASD 移动 · 左键开火 · 右键开镜 · R 换弹 · 1/2/3 换枪 · Ctrl 蹲 · Space 跳 · Tab 计分板</div>
+      <div id="hint-bar" class="hint-bar">WASD 移动 · 左键开火 · 右键开镜 · R 换弹 · 1/2/3 换枪 · Q 冲刺 · E 急救 · F 护盾 · Ctrl 蹲 · Space 跳 · Tab 计分板</div>
     </div>
 
     <div class="end-grade" aria-hidden="true"></div>
@@ -320,6 +337,7 @@
             <span><kbd>右键</kbd> 开镜</span>
             <span><kbd>R</kbd> 换弹</span>
             <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 换枪</span>
+            <span><kbd>Q</kbd> 冲刺 · <kbd>E</kbd> 急救 · <kbd>F</kbd> 护盾</span>
             <span><kbd>Ctrl</kbd> 蹲下</span>
             <span><kbd>Shift</kbd> 静步</span>
             <span><kbd>Space</kbd> 跳跃</span>

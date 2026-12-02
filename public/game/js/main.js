@@ -26,6 +26,18 @@ import {
   lerpAngle,
   wrapAngle,
 } from "./shared.js";
+import {
+  ABILITIES,
+  ABILITY_ORDER,
+  abilityIdFromIndex,
+  abilityBlockReason,
+  activateAbility,
+  tickAbilities,
+  resetAbilities,
+  applyServerAbilities,
+  abilityHudState,
+  startDash,
+} from "./abilities.js";
 
 const SETTINGS_KEY = "gs_settings_v1";
 const NAME_KEY = "gs_name_v1";
@@ -98,6 +110,7 @@ class Game {
     this.input = new Input(this.canvas);
     this.touch = new TouchControls(document.getElementById("touch-ui"), this.input, {
       slots: document.getElementById("weapon-slots"),
+      abilities: document.getElementById("abilities"),
       onPause: () => this._touchPause(),
     });
     this.touchMode = false;
@@ -779,7 +792,13 @@ class Game {
       spray: 0,
       kills: you.kills || 0,
       deaths: you.deaths || 0,
+      slot: you.slot,
+      ab: null,
+      fx: null,
     };
+    resetAbilities(this.local);
+    this.abPending = Object.create(null);
+    this._syncAbilities(you, true);
     this.visual = { x: you.x, y: you.y, z: you.z };
     this.history = [];
     this.seq = you.ack || 0;
@@ -814,6 +833,9 @@ class Game {
     this.local.readyAt = this.localTime + 0.4;
     this.local.nextFireAt = this.localTime + 0.4;
     this.local.lastShotAt = -10;
+    resetAbilities(this.local);
+    this.abPending = Object.create(null);
+    this._syncAbilities(you, true);
     if (resetView) {
       this.input.view.yaw = you.yaw || 0;
       this.input.view.pitch = you.pitch || 0;
@@ -874,6 +896,7 @@ class Game {
         }
       }
     }
+    this._syncAbilities(you);
     if (you.reload > 0.05) this.local.reloadLeft = Math.max(this.local.reloadLeft, you.reload);
     else if (this.local.reloadLeft > 0 && you.reload <= 0) {
       // 本地预测的换弹还没走完时保留动画，服务器会随后确认。
@@ -892,6 +915,39 @@ class Game {
     };
   }
 
+  // 技能状态对账：服务器为准。本地刚预测施放、服务器还没确认（ack 没到那一帧）的技能先不覆盖，
+  // 否则冷却图标会“亮一下又暗”。护盾 / 回血只显示服务器的值。
+  _syncAbilities(you, force = false) {
+    if (!this.local) return;
+    const ack = you.ack | 0;
+    const pending = this.abPending || (this.abPending = Object.create(null));
+    applyServerAbilities(this.local, you.ab, (id) => !force && (pending[id] || 0) > ack);
+    for (const id of ABILITY_ORDER) if ((pending[id] || 0) <= ack) pending[id] = 0;
+    const fx = this.local.fx;
+    const sfx = you.fx || {};
+    const shieldPending = !force && (pending.shield || 0) > ack;
+    const healPending = !force && (pending.heal || 0) > ack;
+    if (!shieldPending) {
+      fx.shieldHp = Math.max(0, sfx.sh || 0);
+      fx.shield = fx.shieldHp > 0 ? Math.max(fx.shield, 0.5) : 0;
+    }
+    if (!healPending) fx.regen = sfx.rg ? Math.max(fx.regen, 0.5) : 0;
+  }
+
+  // 用服务器快照里的冲刺状态（对应 ack 那一帧之后）恢复本地冲刺，再回放之后的输入
+  _restoreDash(you) {
+    const fx = this.local.fx;
+    if (!fx) return;
+    if (Array.isArray(you.dash)) {
+      fx.dash = Number(you.dash[0]) || 0;
+      fx.dashX = Number(you.dash[1]) || 0;
+      fx.dashZ = Number(you.dash[2]) || 0;
+    } else {
+      fx.dash = 0;
+    }
+    fx.dashEnding = false;
+  }
+
   _reconcile(you) {
     if (!this.local || !this.local.alive || !you.alive) return;
     const ack = you.ack | 0;
@@ -908,6 +964,7 @@ class Game {
         this.local.vz = you.vz || 0;
         this.local.onGround = you.onGround !== false;
         this.local.crouch = !!you.crouch;
+        this._restoreDash(you);
         for (const h2 of this.history.slice(idx + 1)) {
           this._replayFrame(h2.frame);
           h2.after = this._snapLocalForHistory();
@@ -930,6 +987,7 @@ class Game {
         this.local.vz = you.vz || 0;
         this.local.onGround = you.onGround !== false;
         this.local.crouch = !!you.crouch;
+        this._restoreDash(you);
         for (const h2 of rest) {
           this._replayFrame(h2.frame);
           h2.after = this._snapLocalForHistory();
@@ -948,6 +1006,8 @@ class Game {
       const id = frame.slot === 1 ? "rifle" : frame.slot === 2 ? "pistol" : "sniper";
       if (id !== this.local.weapon) this.local.weapon = id;
     }
+    // 本地预测放过冲刺的帧：回放时按记录的方向重新开始冲刺
+    if (frame.dash) startDash(this.local, frame.dash[0], frame.dash[1]);
     stepPlayer(this.local, { keys: frame.keys, yaw: frame.yaw, pitch: frame.pitch, aim: frame.aim }, TICK_DT);
   }
 
@@ -1272,7 +1332,10 @@ class Game {
           { x: ev.to?.[0] ?? 0, y: ev.to?.[1] ?? 0, z: ev.to?.[2] ?? 0 },
           ev.weapon
         );
+      } else if (ev.type === "ability") {
+        this._onAbilityEvent(ev, my);
       } else if (ev.type === "hit") {
+        if (ev.absorbed > 0) this._onShieldHit(ev, my);
         if (ev.by === my) {
           const head = ev.part === "head";
           if (this.matchStats) {
@@ -1423,6 +1486,9 @@ class Game {
 
     if (frame.slot) this._localSwitch(frame.slot);
     if (frame.reload) this._localStartReload();
+    // 和服务器同序：先推进冷却，再处理本帧按下的技能
+    this._tickLocalAbilities();
+    if (frame.ab) frame.ab = this._localAbility(frame);
 
     stepPlayer(this.local, { keys: frame.keys, yaw: frame.yaw, pitch: frame.pitch, aim: frame.aim }, TICK_DT);
     this.local.yaw = frame.yaw;
@@ -1448,8 +1514,118 @@ class Game {
       reload: frame.reload,
       aim: frame.aim,
       slot: frame.slot,
+      ab: frame.ab || undefined,
       rt: frame.fire && Number.isFinite(this.remoteRenderSt) ? +this.remoteRenderSt.toFixed(4) : undefined,
     });
+  }
+
+  // 本地预测施放技能：能放就立刻放（冲刺立刻位移、冷却图标立刻转），并把技能发给服务器；
+  // 本地判断放不了就只给“放不了”的反馈，不发给服务器。返回要发送的技能序号（0 = 不发）。
+  _localAbility(frame) {
+    const id = abilityIdFromIndex(frame.ab);
+    if (!id) return 0;
+    const reason = abilityBlockReason(this.local, id);
+    if (reason) {
+      if (reason !== "lockout") {
+        this.ui.pulseAbility(id, "denied");
+        this.audio.abilityDenied();
+        if (reason === "full") this._toastOnce("ab-full", "满血时不能急救");
+      }
+      return 0;
+    }
+    const ev = activateAbility(this.local, id, { keys: frame.keys, yaw: frame.yaw });
+    if (!ev) return 0;
+    this.abPending[id] = frame.seq;
+    this.lastLocalAbilityAt = this.lastLocalAbilityAt || Object.create(null);
+    this.lastLocalAbilityAt[id] = performance.now() / 1000;
+    if (id === "dash") {
+      frame.dash = [this.local.fx.dashX, this.local.fx.dashZ];
+      this.audio.abilityDash();
+      this.world?.addShake(0.12);
+      this.world?.dashKick?.();
+    } else if (id === "heal") {
+      this.audio.abilityHeal();
+    } else if (id === "shield") {
+      this.audio.abilityShield();
+    }
+    this.ui.pulseAbility(id, "flash");
+    return ABILITIES[id].index;
+  }
+
+  _tickLocalAbilities() {
+    // 客户端只推进计时（冷却、护盾 / 回血剩余时间），生命值以服务器为准
+    const events = tickAbilities(this.local, TICK_DT, false);
+    for (const e of events) {
+      if (e.startsWith("ready:")) this.audio.abilityReady();
+    }
+  }
+
+  _soundSpot(pos) {
+    const dx = pos.x - this.visual.x;
+    const dz = pos.z - this.visual.z;
+    const dist = Math.hypot(dx, dz);
+    const rightX = Math.cos(this.input.view.yaw);
+    const rightZ = -Math.sin(this.input.view.yaw);
+    const pan = dist > 0.1 ? clamp((dx * rightX + dz * rightZ) / dist, -1, 1) * 0.8 : 0;
+    return { pan, dist, gain: clamp(1 - dist / 55, 0.15, 0.9) };
+  }
+
+  _onAbilityEvent(ev, my) {
+    const sound = ev.id === "dash" ? "abilityDash" : ev.id === "heal" ? "abilityHeal" : ev.id === "shield" ? "abilityShield" : null;
+    if (!sound) return;
+    if (ev.by === my) {
+      // 本地预测过的已经播过音效；服务器替我们放出的（比如本地状态还没同步）才补播
+      const at = this.lastLocalAbilityAt?.[ev.id] || -10;
+      if (performance.now() / 1000 - at > 1.5) this.audio[sound]();
+      return;
+    }
+    const rv = this.remoteView;
+    if (!rv) {
+      this.audio[sound]({ gain: 0.5 });
+      return;
+    }
+    this.audio[sound](this._soundSpot(rv));
+    if (ev.id === "dash") {
+      this.world?.spawnSmoke({ x: rv.x, y: rv.y + 0.15, z: rv.z }, false);
+    }
+  }
+
+  _onShieldHit(ev, my) {
+    if (ev.target === my) {
+      if (this.local?.fx) {
+        this.local.fx.shieldHp = Math.max(0, ev.sh || 0);
+        if (this.local.fx.shieldHp <= 0) this.local.fx.shield = 0;
+      }
+      if (!(ev.sh > 0)) this.audio.shieldBreak();
+      else this.audio.shieldHit(0, 0.8);
+    } else if (ev.by === my) {
+      const rv = this.remoteView;
+      const spot = rv ? this._soundSpot(rv) : { pan: 0, gain: 0.6 };
+      this.audio.shieldHit(spot.pan, Math.max(0.5, spot.gain));
+    }
+  }
+
+  _toastOnce(key, message) {
+    const now = performance.now() / 1000;
+    this.toastAt = this.toastAt || Object.create(null);
+    if (now - (this.toastAt[key] || -10) < 3) return;
+    this.toastAt[key] = now;
+    this.ui.toast?.(message);
+  }
+
+  _updateAbilityHud() {
+    if (!this.local) return;
+    const fx = this.local.fx || {};
+    const states = this.abHudStates || (this.abHudStates = Object.create(null));
+    for (const id of ABILITY_ORDER) {
+      const st = abilityHudState(this.local, id);
+      st.active = (id === "dash" && fx.dash > 0) || (id === "heal" && fx.regen > 0) || (id === "shield" && fx.shield > 0);
+      states[id] = st;
+    }
+    this.ui.setAbilities(states);
+    const shield = this.local.alive && fx.shield > 0 ? fx.shieldHp : 0;
+    this.ui.setShield(shield);
+    this.ui.setBuffEdge(!this.local.alive ? "" : shield > 0 ? "shield" : fx.regen > 0 ? "heal" : "");
   }
 
   _localSwitch(slot) {
@@ -1610,6 +1786,7 @@ class Game {
       alive: p1.alive !== false,
       speed: p1.alive ? (p1.speed || 0) : 0,
       onGround: p1.onGround !== false,
+      shield: p1.alive && p1.fx ? (p1.fx.sh || 0) : 0,
     };
   }
 
@@ -1763,6 +1940,7 @@ class Game {
     }
 
     this._updateAmmoHud();
+    this._updateAbilityHud();
     if (this.touchMode) this.touch.sync();
     if (this.input.scoreHeld && this.mode === "game" && this.gameState === "live" && !this.resultsOpen) {
       if (!this.scoreboardVisible) {
