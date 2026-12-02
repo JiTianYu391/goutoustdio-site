@@ -71,6 +71,8 @@ export class UI {
       shieldValue: $("shield-value"),
       shieldFill: $("shield-fill"),
       shieldEdge: $("shield-edge"),
+      scanMarker: $("scan-marker"),
+      abAlert: $("ab-alert"),
     };
     // 技能栏每格的元素只查一次
     this.abSlots = new Map();
@@ -324,10 +326,21 @@ export class UI {
     for (const [id, slot] of this.abSlots) {
       const st = states[id];
       if (!st) continue;
+      const b = slot.btn;
+      if (st.ultimate) {
+        // 大招：环形显示充能百分比；开启后显示剩余时间
+        const sig = `u|${st.percent}|${st.ready ? 1 : 0}|${st.active ? st.frac.toFixed(2) : ""}`;
+        if (!this._changed(`ab:${id}`, sig)) continue;
+        b.classList.toggle("ready", st.ready);
+        b.classList.toggle("active", !!st.active);
+        b.classList.toggle("empty", !st.ready && !st.active);
+        b.style.setProperty("--p", st.frac.toFixed(3));
+        slot.cd.textContent = st.ready || st.active ? "" : `${st.percent}%`;
+        continue;
+      }
       const cooling = st.left > 0;
       const sig = `${st.charges}|${cooling ? st.left.toFixed(1) : ""}|${st.active ? 1 : 0}`;
       if (!this._changed(`ab:${id}`, sig)) continue;
-      const b = slot.btn;
       b.classList.toggle("cooling", cooling && !st.ready);
       b.classList.toggle("recharging", cooling && st.ready);
       b.classList.toggle("empty", !st.ready);
@@ -337,6 +350,30 @@ export class UI {
       slot.cd.textContent = cooling && !st.ready ? Math.ceil(st.left).toString() : "";
       slot.ch.textContent = st.max > 1 ? String(st.charges) : "";
     }
+  }
+
+  /** 侦测命中时的穿墙标记。pt = {x, y}（屏幕像素）或 null 隐藏。 */
+  setScanMarker(pt, alpha = 1) {
+    const el = this.el.scanMarker;
+    if (!el) return;
+    if (!pt) {
+      if (this._changed("scanMarker", "")) el.classList.remove("on");
+      return;
+    }
+    if (this._changed("scanMarker", "on")) el.classList.add("on");
+    el.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0)`;
+    el.style.opacity = alpha >= 1 ? "" : alpha.toFixed(2);
+  }
+
+  /** 技能相关的醒目提示（敌人开大、被侦测）。kind = "warn" / "danger" */
+  alert(text, kind = "warn", seconds = 2) {
+    const el = this.el.abAlert;
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle("danger", kind === "danger");
+    el.classList.add("on");
+    clearTimeout(this._alertTimer);
+    this._alertTimer = setTimeout(() => el.classList.remove("on"), Math.max(0.5, seconds) * 1000);
   }
 
   /** 技能按键反馈：kind = "flash"（放出）/ "denied"（冷却中按了） */
@@ -357,13 +394,13 @@ export class UI {
     if (this.el.shieldFill) this.el.shieldFill.style.width = `${Math.min(100, v)}%`;
   }
 
-  /** 屏幕边缘提示：mode = "shield" / "heal" / "" */
+  /** 屏幕边缘提示：mode = "overdrive" / "shield" / "" */
   setBuffEdge(mode) {
     if (!this._changed("buffEdge", mode)) return;
     const el = this.el.shieldEdge;
     if (!el) return;
     el.classList.toggle("on", mode === "shield");
-    el.classList.toggle("heal", mode === "heal");
+    el.classList.toggle("overdrive", mode === "overdrive");
   }
 
   setAmmo({ weapon, mag, reserve, magSize, reload }) {

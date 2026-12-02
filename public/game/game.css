@@ -788,7 +788,64 @@ kbd {
   z-index: 8;
 }
 .shield-edge.on { opacity: 1; }
-.shield-edge.heal { box-shadow: inset 0 0 6rem rgb(120 220 130 / 0.18); opacity: 1; }
+.shield-edge.overdrive { box-shadow: inset 0 0 6rem rgb(255 138 42 / 0.26); opacity: 1; }
+
+/* 大招格：环形充能（conic-gradient，只改 --p），充满后发光 */
+.ab.ult { width: 3.6rem; height: 3.6rem; border-radius: 50%; }
+.ab.ult .ab-cd {
+  opacity: 1;
+  font-size: 0.8rem;
+  background: conic-gradient(rgb(255 138 42 / 0.28) calc(var(--p) * 360deg), rgb(0 0 0 / 0.55) 0);
+}
+.ab.ult .ab-key { left: 50%; top: 0.15rem; transform: translateX(-50%); }
+.ab.ult .ab-name { bottom: 0.25rem; }
+.ab.ult.ready { border-color: #ff8a2a; color: #ffd2a8; box-shadow: 0 0 0.8rem rgb(255 138 42 / 0.6); animation: ult-glow 1.4s ease-in-out infinite; }
+.ab.ult.ready .ab-cd { opacity: 0; }
+.ab.ult.active { border-color: #ff8a2a; box-shadow: 0 0 1rem rgb(255 138 42 / 0.75); }
+.ab.ult.active .ab-cd { color: transparent; }
+@keyframes ult-glow { 50% { box-shadow: 0 0 1.3rem rgb(255 138 42 / 0.9); } }
+@media (prefers-reduced-motion: reduce) { .ab.ult.ready { animation: none; } }
+
+/* 侦测命中：穿墙标记，只改 transform / opacity */
+.scan-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: -0.75rem 0 0 -0.75rem;
+  border: 2px solid #ff5a4f;
+  border-radius: 50%;
+  box-shadow: 0 0 0.6rem rgb(255 90 79 / 0.8), inset 0 0 0.4rem rgb(255 90 79 / 0.6);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 7;
+  will-change: transform;
+}
+.scan-marker.on { opacity: 1; }
+.scan-marker::after { content: ""; position: absolute; inset: 0.45rem; border-radius: 50%; background: #ff5a4f; }
+
+/* 技能提示：敌人开大 / 被侦测 */
+.ab-alert {
+  position: absolute;
+  left: 50%;
+  top: 22%;
+  transform: translateX(-50%);
+  padding: 0.35rem 0.9rem;
+  font-size: clamp(0.95rem, 2vw, 1.25rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffd2a8;
+  background: rgb(20 12 6 / 0.72);
+  border: 1px solid rgb(255 138 42 / 0.6);
+  border-radius: 0.4rem;
+  opacity: 0;
+  transition: opacity 160ms ease;
+  pointer-events: none;
+  z-index: 9;
+}
+.ab-alert.on { opacity: 1; }
+.ab-alert.danger { color: #ffb4a6; border-color: rgb(255 90 79 / 0.7); }
 
 .reload-label { color: var(--gs-enemy); opacity: 0; transition: opacity 120ms ease; text-align: right; }
 .reload-label.on { opacity: 1; }
@@ -1479,6 +1536,7 @@ body.touch-mode .abilities {
 }
 body.touch-mode .ab { width: 3rem; height: 3rem; pointer-events: auto; }
 body.touch-mode .ab .ab-key { display: none; }
+body.touch-mode .ab.ult { width: 3.4rem; height: 3.4rem; }
 body.touch-mode .weapon-slots button {
   padding: 0.42rem 0.6rem;
   font-size: 0.7rem;

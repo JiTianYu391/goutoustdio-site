@@ -468,20 +468,48 @@ export class GameAudio {
     this._tone({ freq: 520, to: 180, dur: 0.18, gain: 0.03 * gain, type: "triangle", pan, lp, wet });
   }
 
-  abilityHeal({ pan = 0, gain = 1, dist = 0 } = {}) {
+  // 回溯：倒放感的下行滑音 + 嘶嘶声
+  abilityRewind({ pan = 0, gain = 1, dist = 0 } = {}) {
     const lp = dist > 0 ? Math.max(900, 9000 - dist * 160) : 0;
-    const wet = Math.min(0.5, 0.15 + dist * 0.012);
-    this._tone({ freq: 523, to: 784, dur: 0.32, gain: 0.05 * gain, type: "sine", pan, lp, wet });
-    this._tone({ freq: 659, to: 1047, dur: 0.38, gain: 0.035 * gain, type: "sine", pan, delay: 0.07, lp, wet });
-    this._noise({ dur: 0.3, gain: 0.025 * gain, freq: 5200, q: 1.2, pan, lp, wet, attack: 0.05 });
+    const wet = Math.min(0.5, 0.2 + dist * 0.012);
+    this._tone({ freq: 1320, to: 330, dur: 0.34, gain: 0.045 * gain, type: "triangle", pan, lp, wet });
+    this._tone({ freq: 990, to: 247, dur: 0.3, gain: 0.03 * gain, type: "sine", pan, delay: 0.06, lp, wet });
+    this._noise({ dur: 0.32, gain: 0.05 * gain, freq: 3000, q: 1.4, pan, lp, wet, attack: 0.12, playbackRate: 0.7 });
   }
 
-  abilityShield({ pan = 0, gain = 1, dist = 0 } = {}) {
+  // 侦测：雷达“嘀——”两声
+  abilityScan({ pan = 0, gain = 1, dist = 0 } = {}) {
     const lp = dist > 0 ? Math.max(900, 9000 - dist * 160) : 0;
-    const wet = Math.min(0.5, 0.1 + dist * 0.012);
-    this._tone({ freq: 110, to: 220, dur: 0.42, gain: 0.07 * gain, type: "sawtooth", pan, lp: lp || 1400, wet });
-    this._tone({ freq: 880, to: 1320, dur: 0.3, gain: 0.025 * gain, type: "sine", pan, delay: 0.05, lp, wet });
-    this._noise({ dur: 0.35, gain: 0.04 * gain, freq: 2400, q: 2.5, pan, lp, wet, attack: 0.08 });
+    const wet = Math.min(0.5, 0.25 + dist * 0.012);
+    this._tone({ freq: 1180, dur: 0.12, gain: 0.04 * gain, type: "sine", pan, lp, wet });
+    this._tone({ freq: 1180, to: 1600, dur: 0.22, gain: 0.035 * gain, type: "sine", pan, delay: 0.16, lp, wet });
+  }
+
+  // 自己被侦测：低沉的警报
+  scanned() {
+    this._tone({ freq: 330, dur: 0.14, gain: 0.05, type: "square", lp: 1800 });
+    this._tone({ freq: 330, dur: 0.14, gain: 0.05, type: "square", delay: 0.2, lp: 1800 });
+  }
+
+  // 大招·超载：低频上扬 + 电流声
+  abilityOverdrive({ pan = 0, gain = 1, dist = 0 } = {}) {
+    const lp = dist > 0 ? Math.max(900, 9000 - dist * 160) : 0;
+    const wet = Math.min(0.5, 0.15 + dist * 0.012);
+    this._tone({ freq: 80, to: 260, dur: 0.55, gain: 0.09 * gain, type: "sawtooth", pan, lp: lp || 1600, wet });
+    this._tone({ freq: 440, to: 880, dur: 0.4, gain: 0.03 * gain, type: "square", pan, delay: 0.1, lp: lp || 3000, wet });
+    this._noise({ dur: 0.5, gain: 0.06 * gain, freq: 2200, q: 2, pan, lp, wet, attack: 0.05 });
+  }
+
+  // 对手开大：全图提示，不受距离影响
+  enemyUlt() {
+    this._tone({ freq: 220, to: 160, dur: 0.5, gain: 0.07, type: "sawtooth", lp: 1400, wet: 0.2 });
+    this._tone({ freq: 660, to: 480, dur: 0.45, gain: 0.03, type: "square", delay: 0.05, lp: 2600, wet: 0.2 });
+  }
+
+  // 大招充满
+  ultReady() {
+    this._tone({ freq: 660, to: 990, dur: 0.16, gain: 0.04, type: "triangle" });
+    this._tone({ freq: 990, to: 1320, dur: 0.22, gain: 0.035, type: "triangle", delay: 0.13 });
   }
 
   // 护盾挡下子弹：清脆的“叮”，让双方都能听出打在护盾上

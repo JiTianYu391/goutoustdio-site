@@ -6,6 +6,7 @@ import {
   resetAbilities,
   applyDashVelocity,
   finishDash,
+  moveMultiplier,
   serializeEffects,
 } from "./abilities.js";
 // abilities.js 也 import 本文件（KEY / clamp），两边只在函数里互相调用，模块求值时不依赖对方，循环引用是安全的。
@@ -525,7 +526,8 @@ export function stepPlayer(p, input, dt, boxes = SOLID_BOUNDS) {
   const speedCap = weapon.speed *
     (p.crouch ? PLAYER.crouchSpeed : 1) *
     ((keys & KEY.WALK) ? PLAYER.walkSpeed : 1) *
-    (p.aiming ? (weapon.adsSpeed || 0.65) : 1);
+    (p.aiming ? (weapon.adsSpeed || 0.65) : 1) *
+    moveMultiplier(p);
 
   const jumpNow = !!(keys & KEY.JUMP);
   if (jumpNow && !p.jumpHeld && p.onGround) {
@@ -761,7 +763,8 @@ export function resetForSpawn(p, spawn) {
   p.prevFire = false;
   p.respawnAt = 0;
   p.jumpHeld = false;
-  resetAbilities(p);
+  // 重生：冷却和效果重置，大招充能保留（参考《守望先锋》《无畏契约》）
+  resetAbilities(p, true);
 }
 
 export function ammoOf(p) {

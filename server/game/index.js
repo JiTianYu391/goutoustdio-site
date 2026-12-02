@@ -457,8 +457,8 @@ function onMessage(c, data) {
         reload: !!msg.reload,
         aim: !!msg.aim,
         slot: msg.slot === 1 || msg.slot === 2 || msg.slot === 3 ? msg.slot : 0,
-        // 技能：1 冲刺 / 2 急救 / 3 护盾，其他值忽略（是否能放由 room 判断）
-        ab: msg.ab === 1 || msg.ab === 2 || msg.ab === 3 ? msg.ab : 0,
+        // 技能：1 冲刺 / 2 回溯 / 3 侦测 / 4 大招，其他值忽略（是否能放由 room 判断）
+        ab: Number.isInteger(msg.ab) && msg.ab >= 1 && msg.ab <= 4 ? msg.ab : 0,
         // 开火时客户端画面上敌人所处的服务器模拟时间，用于精确延迟补偿（由 room 夹到合法范围）
         rt: Number.isFinite(Number(msg.rt)) ? Number(msg.rt) : null,
       });

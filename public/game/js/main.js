@@ -37,7 +37,16 @@ import {
   applyServerAbilities,
   abilityHudState,
   startDash,
+  fireInterval,
+  consumesAmmo,
 } from "./abilities.js";
+
+const ABILITY_SOUNDS = {
+  dash: "abilityDash",
+  rewind: "abilityRewind",
+  scan: "abilityScan",
+  overdrive: "abilityOverdrive",
+};
 
 const SETTINGS_KEY = "gs_settings_v1";
 const NAME_KEY = "gs_name_v1";
@@ -167,6 +176,7 @@ class Game {
     this.enemyVisible = false;
     this.enemyRevealUntil = 0;
     this.lastKnownEnemy = null;
+    this.scanUntil = 0;
     this.lastAimFactor = 1;
     this.lastScopeState = null;
     this.lastCrosshairOn = null;
@@ -916,7 +926,7 @@ class Game {
   }
 
   // 技能状态对账：服务器为准。本地刚预测施放、服务器还没确认（ack 没到那一帧）的技能先不覆盖，
-  // 否则冷却图标会“亮一下又暗”。护盾 / 回血只显示服务器的值。
+  // 否则冷却图标会“亮一下又暗”。大招充能、超载和护盾也一样。
   _syncAbilities(you, force = false) {
     if (!this.local) return;
     const ack = you.ack | 0;
@@ -925,13 +935,19 @@ class Game {
     for (const id of ABILITY_ORDER) if ((pending[id] || 0) <= ack) pending[id] = 0;
     const fx = this.local.fx;
     const sfx = you.fx || {};
-    const shieldPending = !force && (pending.shield || 0) > ack;
-    const healPending = !force && (pending.heal || 0) > ack;
-    if (!shieldPending) {
+    const odPending = !force && (pending.overdrive || 0) > ack;
+    if (!odPending) {
+      const before = this.local.ult || 0;
+      this.local.ult = Math.max(0, Number(you.ult) || 0);
+      if (force) this.ultCueShown = this.local.ult >= 100;
+      else if (before < 100 && this.local.ult >= 100) this._onUltReady();
+      const od = Math.max(0, Number(sfx.od) || 0);
+      // 服务器的剩余时间比本地慢一个往返，只在差得多时才纠正，避免图标抖
+      if (!(od > 0)) fx.od = 0;
+      else if (Math.abs(fx.od - od) > 0.3) fx.od = od;
       fx.shieldHp = Math.max(0, sfx.sh || 0);
-      fx.shield = fx.shieldHp > 0 ? Math.max(fx.shield, 0.5) : 0;
+      fx.shield = fx.shieldHp > 0 ? Math.max(fx.shield, fx.od, 0.5) : 0;
     }
-    if (!healPending) fx.regen = sfx.rg ? Math.max(fx.regen, 0.5) : 0;
   }
 
   // 用服务器快照里的冲刺状态（对应 ack 那一帧之后）恢复本地冲刺，再回放之后的输入
@@ -1292,6 +1308,8 @@ class Game {
     this.enemyVisible = false;
     this.enemyRevealUntil = 0;
     this.lastKnownEnemy = null;
+    this.scanUntil = 0;
+    this.ui.setScanMarker?.(null);
     this.input.clear();
     this.input.setAimFactor(1);
     this._resetAssist();
@@ -1334,6 +1352,8 @@ class Game {
         );
       } else if (ev.type === "ability") {
         this._onAbilityEvent(ev, my);
+      } else if (ev.type === "ult_ready") {
+        if (ev.by === my) this._onUltReady();
       } else if (ev.type === "hit") {
         if (ev.absorbed > 0) this._onShieldHit(ev, my);
         if (ev.by === my) {
@@ -1529,7 +1549,8 @@ class Game {
       if (reason !== "lockout") {
         this.ui.pulseAbility(id, "denied");
         this.audio.abilityDenied();
-        if (reason === "full") this._toastOnce("ab-full", "满血时不能急救");
+        if (reason === "charging") this._toastOnce("ab-ult", `大招还没充满（${Math.floor(this.local.ult || 0)}%）`);
+        else if (reason === "trail") this._toastOnce("ab-trail", "刚回溯过，稍等再用");
       }
       return 0;
     }
@@ -1543,10 +1564,14 @@ class Game {
       this.audio.abilityDash();
       this.world?.addShake(0.12);
       this.world?.dashKick?.();
-    } else if (id === "heal") {
-      this.audio.abilityHeal();
-    } else if (id === "shield") {
-      this.audio.abilityShield();
+    } else if (id === "rewind") {
+      this.audio.abilityRewind();
+    } else if (id === "scan") {
+      this.audio.abilityScan();
+    } else if (id === "overdrive") {
+      this.audio.abilityOverdrive();
+      this.ultCueShown = false;
+      this.world?.addShake(0.18);
     }
     this.ui.pulseAbility(id, "flash");
     return ABILITIES[id].index;
@@ -1571,23 +1596,80 @@ class Game {
   }
 
   _onAbilityEvent(ev, my) {
-    const sound = ev.id === "dash" ? "abilityDash" : ev.id === "heal" ? "abilityHeal" : ev.id === "shield" ? "abilityShield" : null;
+    const sound = ABILITY_SOUNDS[ev.id];
     if (!sound) return;
+    const now = performance.now() / 1000;
     if (ev.by === my) {
       // 本地预测过的已经播过音效；服务器替我们放出的（比如本地状态还没同步）才补播
       const at = this.lastLocalAbilityAt?.[ev.id] || -10;
-      if (performance.now() / 1000 - at > 1.5) this.audio[sound]();
+      if (now - at > 1.5) this.audio[sound]();
+      if (ev.id === "rewind" && ev.from && ev.to) {
+        // 自己回溯：起点和终点各冒一团烟，位置由对账拉回（服务器为准）
+        this.world?.spawnSmoke({ x: ev.from[0], y: ev.from[1] + 0.2, z: ev.from[2] }, false);
+        this.world?.spawnSmoke({ x: ev.to[0], y: ev.to[1] + 0.2, z: ev.to[2] }, false);
+        this.world?.dashKick?.();
+      } else if (ev.id === "scan") {
+        if (ev.hit) {
+          this.scanUntil = now + (ev.reveal || 4);
+          this.ui.toast("侦测到对手位置", 1800);
+        } else {
+          this._toastOnce("scan-miss", "侦测范围内没有对手");
+        }
+      }
       return;
     }
     const rv = this.remoteView;
-    if (!rv) {
-      this.audio[sound]({ gain: 0.5 });
+    const spot = rv ? this._soundSpot(rv) : { gain: 0.5 };
+    if (ev.id === "overdrive") {
+      // 敌人开大：全图都能听见，并给出明确提示（参考英雄射击游戏的大招语音提示）
+      this.audio.enemyUlt();
+      this.ui.alert?.("对手开启超载！", "danger", 2.2);
       return;
     }
-    this.audio[sound](this._soundSpot(rv));
-    if (ev.id === "dash") {
-      this.world?.spawnSmoke({ x: rv.x, y: rv.y + 0.15, z: rv.z }, false);
+    if (ev.id === "scan") {
+      if (ev.target === my && ev.hit) {
+        this.audio.scanned();
+        this.ui.alert?.("你被侦测了", "warn", Math.min(3, ev.reveal || 3));
+      }
+      return;
     }
+    this.audio[sound](spot);
+    if (ev.id === "dash" && rv) {
+      this.world?.spawnSmoke({ x: rv.x, y: rv.y + 0.15, z: rv.z }, false);
+    } else if (ev.id === "rewind" && ev.from && ev.to) {
+      this.world?.spawnSmoke({ x: ev.from[0], y: ev.from[1] + 0.2, z: ev.from[2] }, false);
+      this.world?.spawnSmoke({ x: ev.to[0], y: ev.to[1] + 0.2, z: ev.to[2] }, false);
+    }
+  }
+
+  _onUltReady() {
+    if (this.ultCueShown) return;
+    this.ultCueShown = true;
+    this.audio.ultReady();
+    this.ui.pulseAbility("overdrive", "flash");
+    this._toastOnce("ult-ready", "大招就绪，按 X 超载");
+  }
+
+  // 侦测命中后：几秒内把对手位置投到屏幕上（穿墙标记）并在小地图上实时显示。
+  // 只是一个 DOM 元素的 transform，不加 draw call。
+  _updateScanMarker(now, remote) {
+    if (!(this.scanUntil > now) || !remote || remote.alive === false || !this.local?.alive) {
+      if (this.scanMarkerOn) {
+        this.scanMarkerOn = false;
+        this.ui.setScanMarker?.(null);
+      }
+      return;
+    }
+    if (this.lastKnownEnemy) {
+      this.lastKnownEnemy.x = remote.x;
+      this.lastKnownEnemy.z = remote.z;
+    } else {
+      this.lastKnownEnemy = { x: remote.x, z: remote.z };
+    }
+    this.enemyRevealUntil = Math.max(this.enemyRevealUntil, now + 0.6);
+    const pt = this.world?.projectToScreen?.(remote.x, remote.y + 1.1, remote.z);
+    this.scanMarkerOn = true;
+    this.ui.setScanMarker?.(pt && pt.front ? pt : null, Math.min(1, this.scanUntil - now));
   }
 
   _onShieldHit(ev, my) {
@@ -1619,13 +1701,14 @@ class Game {
     const states = this.abHudStates || (this.abHudStates = Object.create(null));
     for (const id of ABILITY_ORDER) {
       const st = abilityHudState(this.local, id);
-      st.active = (id === "dash" && fx.dash > 0) || (id === "heal" && fx.regen > 0) || (id === "shield" && fx.shield > 0);
+      st.active = (id === "dash" && fx.dash > 0) || (id === "overdrive" && fx.od > 0);
+      if (st.active && id === "overdrive") st.frac = Math.min(1, fx.od / ABILITIES.overdrive.duration);
       states[id] = st;
     }
     this.ui.setAbilities(states);
     const shield = this.local.alive && fx.shield > 0 ? fx.shieldHp : 0;
     this.ui.setShield(shield);
-    this.ui.setBuffEdge(!this.local.alive ? "" : shield > 0 ? "shield" : fx.regen > 0 ? "heal" : "");
+    this.ui.setBuffEdge(!this.local.alive ? "" : fx.od > 0 ? "overdrive" : shield > 0 ? "shield" : "");
   }
 
   _localSwitch(slot) {
@@ -1676,8 +1759,8 @@ class Game {
     }
     if (this.localTime < this.local.nextFireAt) return;
 
-    ammo.mag--;
-    this.local.nextFireAt = this.localTime + w.interval;
+    if (consumesAmmo(this.local)) ammo.mag--;
+    this.local.nextFireAt = this.localTime + fireInterval(this.local, w);
     this.lastLocalShotAt = performance.now() / 1000;
     if (this.localTime - (this.local.lastShotAt || -10) > 0.4) this.local.spray = 0;
     else this.local.spray = Math.min(8, (this.local.spray || 0) + 1);
@@ -1787,6 +1870,7 @@ class Game {
       speed: p1.alive ? (p1.speed || 0) : 0,
       onGround: p1.onGround !== false,
       shield: p1.alive && p1.fx ? (p1.fx.sh || 0) : 0,
+      od: p1.alive && p1.fx ? (p1.fx.od || 0) : 0,
     };
   }
 
@@ -1914,6 +1998,7 @@ class Game {
         }
         this.world?.setRemote(remote, wdt);
         this.world?.updateCamera(this.visual, this.input.view, this.local, wdt);
+        this._updateScanMarker(now, remote);
         this.world?.setReload(this.local.reloadLeft || 0);
         const scoped = !!this.world?.scoped && aiming;
         const adsDot = aiming && weaponId !== "sniper";

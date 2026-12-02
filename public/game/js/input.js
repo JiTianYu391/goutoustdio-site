@@ -6,10 +6,10 @@ import { KEY } from "./shared.js";
 const GAME_KEYS = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD", "Space", "ControlLeft", "ControlRight",
   "ShiftLeft", "ShiftRight", "KeyR", "Digit1", "Digit2", "Digit3", "Tab", "KeyC",
-  "KeyQ", "KeyE", "KeyF",
+  "KeyQ", "KeyE", "KeyF", "KeyX",
 ]);
 // 技能按键 → 技能序号（与 abilities.js 的 index 一致）
-const ABILITY_KEYS = { KeyQ: 1, KeyE: 2, KeyF: 3 };
+const ABILITY_KEYS = { KeyQ: 1, KeyE: 2, KeyF: 3, KeyX: 4 };
 
 export class Input {
   constructor(canvas) {
@@ -21,7 +21,7 @@ export class Input {
     this.aimHeld = false;
     this.reloadPressed = false;
     this.slotPressed = 0;
-    this.abilityPressed = 0;  // 本次采样前按下的技能（1 冲刺 / 2 急救 / 3 护盾），采样后清零
+    this.abilityPressed = 0;  // 本次采样前按下的技能（1 冲刺 / 2 回溯 / 3 侦测 / 4 大招），采样后清零
     this.enabled = false;
     this.locked = false;
     this.dragging = false;
