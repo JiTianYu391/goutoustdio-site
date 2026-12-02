@@ -6,7 +6,10 @@ import { KEY } from "./shared.js";
 const GAME_KEYS = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD", "Space", "ControlLeft", "ControlRight",
   "ShiftLeft", "ShiftRight", "KeyR", "Digit1", "Digit2", "Digit3", "Tab", "KeyC",
+  "KeyQ", "KeyE", "KeyF", "KeyX",
 ]);
+// 技能按键 → 技能序号（与 abilities.js 的 index 一致）
+const ABILITY_KEYS = { KeyQ: 1, KeyE: 2, KeyF: 3, KeyX: 4 };
 
 export class Input {
   constructor(canvas) {
@@ -18,6 +21,7 @@ export class Input {
     this.aimHeld = false;
     this.reloadPressed = false;
     this.slotPressed = 0;
+    this.abilityPressed = 0;  // 本次采样前按下的技能（1 冲刺 / 2 回溯 / 3 侦测 / 4 大招），采样后清零
     this.enabled = false;
     this.locked = false;
     this.dragging = false;
@@ -111,6 +115,7 @@ export class Input {
       if (e.code === "Digit2") this.slotPressed = 2;
       if (e.code === "Digit3") this.slotPressed = 3;
       if (e.code === "Tab") this.scoreHeld = true;
+      if (ABILITY_KEYS[e.code]) this.abilityPressed = ABILITY_KEYS[e.code];
     } else {
       this.keys.delete(e.code);
       if (e.code === "Tab") this.scoreHeld = false;
@@ -159,6 +164,7 @@ export class Input {
     this.aimHeld = false;
     this.reloadPressed = false;
     this.slotPressed = 0;
+    this.abilityPressed = 0;
     this.scoreHeld = false;
     this.touchKeys = 0;
     this.touchLatch = 0;
@@ -187,9 +193,11 @@ export class Input {
     const fire = this.enabled && (autoFire ? this.fireHeld : this.firePressed);
     const reload = this.enabled && this.reloadPressed;
     const slot = this.enabled ? this.slotPressed : 0;
+    const ab = this.enabled ? this.abilityPressed : 0;
     this.firePressed = false;
     this.reloadPressed = false;
     this.slotPressed = 0;
+    this.abilityPressed = 0;
     return {
       keys,
       yaw: this.view.yaw,
@@ -198,6 +206,7 @@ export class Input {
       reload,
       aim: this.enabled && this.aimHeld,
       slot,
+      ab,
     };
   }
 }

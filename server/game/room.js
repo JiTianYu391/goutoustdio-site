@@ -28,6 +28,22 @@ import {
   serializePlayer,
 } from "../../public/game/js/shared.js";
 import { COSMETIC_BY_ID, DEFAULT_LOADOUT } from "../../public/game/js/cosmetics.js";
+import {
+  ULT,
+  activateAbility,
+  abilityIdFromIndex,
+  addUltCharge,
+  recordTrail,
+  trailPoint,
+  fireInterval,
+  consumesAmmo,
+  canActivate,
+  tickAbilities,
+  absorbDamage,
+  clearEffects,
+  serializeAbilities,
+  serializeDash,
+} from "../../public/game/js/abilities.js";
 
 const BOT_NAME = "训练机器人";
 const DISCONNECT_GRACE = 15000;
@@ -210,6 +226,7 @@ export class Room {
       p.nextFireAt = 0;
       p.spray = 0;
       p.respawnAt = 0;
+      p.ult = 0; // 新的一局大招从零开始；重生时保留
       const enemy = this.other(p.slot);
       resetForSpawn(p, pickSpawn(p.slot, enemy));
       if (p.bot) this.resetBotState(p);
@@ -235,6 +252,7 @@ export class Room {
       if (!p) continue;
       p.inputQueue = [];
       p.lastAck = 0;
+      p.ult = 0;
       const enemy = this.other(p.slot);
       resetForSpawn(p, pickSpawn(p.slot, enemy));
       if (p.bot) this.resetBotState(p);
@@ -391,10 +409,13 @@ export class Room {
         if (!p) continue;
         if (p.reloadEnd > 0 && this.time >= p.reloadEnd) this.finishReload(p);
         if (!p.alive && this.time >= p.respawnAt) this.respawn(p);
+        if (p.alive) this.tickAbilities(p);
         if (p.alive) {
           if (p.bot) this.botStep(p);
           else this.humanStep(p);
         }
+        // 回溯用的位置记录：固定 30Hz，预分配环形缓冲
+        if (p.alive) recordTrail(p);
       }
       this.recordHistory();
     }
@@ -441,6 +462,8 @@ export class Room {
       }
     }
     if (!frame.idle && frame.reload) this.startReload(p);
+    // 技能在移动之前结算：冲刺当帧就生效，和客户端预测的顺序一致
+    if (!frame.idle && frame.ab) this.useAbility(p, abilityIdFromIndex(frame.ab), frame);
 
     stepPlayer(p, frame, TICK_DT);
     p.lastInputYaw = p.yaw;
@@ -454,6 +477,26 @@ export class Room {
     } else {
       p.prevFire = false;
     }
+  }
+
+  tickAbilities(p) {
+    const events = tickAbilities(p, TICK_DT, true);
+    for (const e of events) {
+      if (e === "ult_ready") this.pushEvent({ type: "ult_ready", by: p.slot });
+      else if (e === "od_end") this.pushEvent({ type: "ability_end", by: p.slot, id: "overdrive" });
+    }
+  }
+
+  chargeUlt(p, amount) {
+    if (addUltCharge(p, amount)) this.pushEvent({ type: "ult_ready", by: p.slot });
+  }
+
+  useAbility(p, id, input) {
+    if (!id || !p.alive || this.state !== "live") return false;
+    const ev = activateAbility(p, id, input, { enemy: this.other(p.slot) });
+    if (!ev) return false;
+    this.pushEvent(ev);
+    return true;
   }
 
   startReload(p) {
@@ -489,8 +532,8 @@ export class Room {
       this.startReload(p);
       return;
     }
-    ammo.mag--;
-    p.nextFireAt = this.time + w.interval;
+    if (consumesAmmo(p)) ammo.mag--;
+    p.nextFireAt = this.time + fireInterval(p, w);
     if (this.time - p.lastShotAt > 0.4) p.spray = 0;
     else p.spray = Math.min(p.spray + 1, 8);
     p.lastShotAt = this.time;
@@ -551,9 +594,13 @@ export class Room {
     if (!target.alive) return;
     let dmg = damageFor(part, weapon.id);
     if (shooter.bot) dmg = Math.max(1, Math.round(dmg * 0.75));
-    target.hp = Math.max(0, target.hp - dmg);
+    const { hpDamage, absorbed } = absorbDamage(target, dmg);
+    const lost = Math.min(target.hp, hpDamage); // 溢出的伤害不算充能
+    target.hp = Math.max(0, target.hp - hpDamage);
     target.lastHurtAt = this.time;
     target.lastHurtBy = shooter.slot;
+    // 大招充能：打在生命值上全额，打在护盾上减半
+    this.chargeUlt(shooter, (lost + absorbed * 0.5) * ULT.perDamage);
     const sEye = eyePosition(shooter);
     this.pushEvent({
       type: "hit",
@@ -561,7 +608,9 @@ export class Room {
       target: target.slot,
       part,
       dmg,
-      hp: target.hp,
+      hp: Math.ceil(target.hp),
+      sh: absorbed > 0 ? Math.round(target.fx.shieldHp) : undefined,
+      absorbed: absorbed > 0 ? Math.round(absorbed) : undefined,
       at: [point.x, point.y, point.z],
       from: [+sEye.x.toFixed(2), +sEye.y.toFixed(2), +sEye.z.toFixed(2)],
     });
@@ -576,7 +625,10 @@ export class Room {
       target.vz = 0;
       target.speed = 0;
       target.spray = 0;
+      clearEffects(target);
       shooter.kills++;
+      this.chargeUlt(shooter, ULT.kill);
+      this.chargeUlt(target, ULT.death);
       this.pushEvent({
         type: "kill",
         by: shooter.slot,
@@ -686,7 +738,10 @@ export class Room {
           rtt: +(p.rtt || 0.08).toFixed(3),
           reload: p.reloadEnd > this.time ? +(p.reloadEnd - this.time).toFixed(2) : 0,
           respawn: p.alive ? 0 : Math.max(0, +(p.respawnAt - this.time).toFixed(2)),
-          armor: 0,
+          armor: Math.round(p.fx?.shield > 0 ? p.fx.shieldHp : 0),
+          ab: serializeAbilities(p),
+          ult: Math.floor((p.ult || 0) * 10) / 10,
+          dash: serializeDash(p),
         },
         events,
       });
@@ -851,10 +906,48 @@ export class Room {
 
     if (wantFire || this.time < bs.burstEnd) keys |= KEY.WALK;
 
+    this.botAbilities(p, enemy, keys);
+
     const seq = ++p.botSeq;
     stepPlayer(p, { keys, yaw: p.yaw, pitch: p.pitch }, TICK_DT);
     if (wantFire) this.tryFire(p, seq);
     if (p.reloadEnd > 0 && this.time >= p.reloadEnd) this.finishReload(p);
+  }
+
+  // 机器人用技能：简单规则，强度和它的枪法一样“陪练级”。
+  botAbilities(p, enemy, keys) {
+    const bs = p.botState;
+    if (!bs) return;
+    if (bs.hadLos) bs.noLosSince = 0;
+    else if (!bs.noLosSince) bs.noLosSince = this.time;
+    if (this.time < (bs.abilityThinkAt || 0)) return;
+    bs.abilityThinkAt = this.time + 0.25; // 每秒想 4 次，开销可以忽略
+    const hurtRecently = this.time - (p.lastHurtAt || -10) < 0.4;
+    const input = { keys, yaw: p.yaw };
+    const dist = enemy ? Math.hypot(enemy.x - p.x, enemy.z - p.z) : Infinity;
+    // 大招：看得见、距离合适就开
+    if (enemy?.alive && bs.hadLos && dist < 35 && canActivate(p, "overdrive") && Math.random() < 0.5) {
+      this.useAbility(p, "overdrive", input);
+      return;
+    }
+    // 残血且 2.5 秒前血更多：回溯
+    if (hurtRecently && p.hp < 45 && canActivate(p, "rewind")) {
+      const back = trailPoint(p);
+      if (back && back.hp > p.hp + 15 && Math.random() < 0.6) {
+        this.useAbility(p, "rewind", input);
+        return;
+      }
+    }
+    // 找不到人超过 2.5 秒：侦测
+    if (enemy?.alive && bs.noLosSince && this.time - bs.noLosSince > 2.5 && canActivate(p, "scan") && Math.random() < 0.4) {
+      this.useAbility(p, "scan", input);
+      return;
+    }
+    // 交火中被打：偶尔侧向冲刺躲枪
+    if (enemy?.alive && bs.hadLos && hurtRecently && canActivate(p, "dash") && Math.random() < 0.3) {
+      const side = bs.strafe > 0 ? KEY.RIGHT : KEY.LEFT;
+      this.useAbility(p, "dash", { keys: side, yaw: p.yaw });
+    }
   }
 
   avoid(p, mx, mz) {

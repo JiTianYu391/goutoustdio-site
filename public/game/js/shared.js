@@ -2,6 +2,15 @@
 // 这个文件不依赖浏览器或 Node 专有 API，两端 import 同一份代码，
 // 这样客户端预测与服务器模拟才能对得上。
 
+import {
+  resetAbilities,
+  applyDashVelocity,
+  finishDash,
+  moveMultiplier,
+  serializeEffects,
+} from "./abilities.js";
+// abilities.js 也 import 本文件（KEY / clamp），两边只在函数里互相调用，模块求值时不依赖对方，循环引用是安全的。
+
 export const PROTOCOL_VERSION = 1;
 export const TICK_RATE = 30;
 export const TICK_DT = 1 / TICK_RATE;
@@ -301,7 +310,7 @@ export function createAmmo() {
 }
 
 export function createPlayerState(spawn, slot = 0, name = "玩家") {
-  return {
+  const p = {
     slot,
     name,
     x: spawn.x,
@@ -331,7 +340,11 @@ export function createPlayerState(spawn, slot = 0, name = "玩家") {
     deaths: 0,
     respawnAt: 0,
     spawnGuardUntil: 0,
+    ab: null,
+    fx: null,
   };
+  resetAbilities(p);
+  return p;
 }
 
 export function eyePosition(p) {
@@ -513,7 +526,8 @@ export function stepPlayer(p, input, dt, boxes = SOLID_BOUNDS) {
   const speedCap = weapon.speed *
     (p.crouch ? PLAYER.crouchSpeed : 1) *
     ((keys & KEY.WALK) ? PLAYER.walkSpeed : 1) *
-    (p.aiming ? (weapon.adsSpeed || 0.65) : 1);
+    (p.aiming ? (weapon.adsSpeed || 0.65) : 1) *
+    moveMultiplier(p);
 
   const jumpNow = !!(keys & KEY.JUMP);
   if (jumpNow && !p.jumpHeld && p.onGround) {
@@ -536,7 +550,9 @@ export function stepPlayer(p, input, dt, boxes = SOLID_BOUNDS) {
     wz /= len;
   }
 
-  if (p.onGround) {
+  if (applyDashVelocity(p, dt)) {
+    // 冲刺期间水平速度由技能接管，不受摩擦和加速影响（见 abilities.js）
+  } else if (p.onGround) {
     const speed = Math.hypot(p.vx, p.vz);
     if (speed > 0.0001) {
       const drop = Math.max(speed, 2) * PLAYER.friction * dt;
@@ -550,6 +566,7 @@ export function stepPlayer(p, input, dt, boxes = SOLID_BOUNDS) {
   }
 
   moveHorizontal(p, p.vx * dt, p.vz * dt, boxes);
+  finishDash(p);
 
   const wasGround = p.onGround;
   p.vy -= PLAYER.gravity * dt;
@@ -746,6 +763,8 @@ export function resetForSpawn(p, spawn) {
   p.prevFire = false;
   p.respawnAt = 0;
   p.jumpHeld = false;
+  // 重生：冷却和效果重置，大招充能保留（参考《守望先锋》《无畏契约》）
+  resetAbilities(p, true);
 }
 
 export function ammoOf(p) {
@@ -770,13 +789,14 @@ export function serializePlayer(p) {
     crouch: !!p.crouch,
     aiming: !!p.aiming,
     onGround: !!p.onGround,
-    hp: Math.max(0, Math.round(p.hp)),
+    hp: Math.max(0, Math.ceil(p.hp)),
     alive: !!p.alive,
     weapon: p.weapon,
     kills: p.kills,
     deaths: p.deaths,
     speed: +(p.speed || 0).toFixed(2),
     respawn: p.alive ? 0 : Math.max(0, +(p.respawnAt || 0)),
+    fx: serializeEffects(p),
     ammo: {
       rifle: { mag: ammo.rifle.mag, reserve: ammo.rifle.reserve },
       pistol: { mag: ammo.pistol.mag, reserve: ammo.pistol.reserve },
