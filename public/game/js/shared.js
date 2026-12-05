@@ -11,7 +11,8 @@ import {
 } from "./abilities.js";
 // abilities.js 也 import 本文件（KEY / clamp），两边只在函数里互相调用，模块求值时不依赖对方，循环引用是安全的。
 
-export const PROTOCOL_VERSION = 1;
+// 2：快照改为增量编码（见 netcodec.js），旧客户端会被要求刷新
+export const PROTOCOL_VERSION = 2;
 export const TICK_RATE = 30;
 export const TICK_DT = 1 / TICK_RATE;
 // 每个 tick 都发快照：20Hz 在 30Hz tick 下实际是每 2 帧（66ms）才发一次，远端移动一顿一顿的。

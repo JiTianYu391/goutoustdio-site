@@ -35,6 +35,7 @@ import {
   stepPlayer,
 } from "../public/game/js/shared.js";
 import { Room } from "../server/game/room.js";
+import { SnapshotDecoder } from "../public/game/js/netcodec.js";
 
 // 地图南侧一块半径 5 米内没有障碍的空地，足够冲刺
 const OPEN = { x: -3, y: 0, z: -16, yaw: 0 };
@@ -383,10 +384,15 @@ test("快照与客户端同步：序列化、反序列化、HUD 状态", () => {
 
 function fakeConn() {
   const sent = [];
+  const snaps = new SnapshotDecoder();
   return {
     sent,
     sessionId: "s1",
-    send(obj) { sent.push(obj); },
+    send(obj) {
+      // 走一遍 JSON 往返 + 增量解码，和真实客户端看到的一样
+      const msg = JSON.parse(JSON.stringify(obj));
+      sent.push(msg.t === "snap" ? snaps.decode(msg) : msg);
+    },
     sendRaw(text) { sent.push(JSON.parse(text)); },
   };
 }
