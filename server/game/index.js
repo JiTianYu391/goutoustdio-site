@@ -40,10 +40,16 @@ function uniqueCode() {
   return randomBytes(4).toString("hex").toUpperCase();
 }
 
+// 出口流量统计（每 60 秒随 tick 健康度一起打印），用来判断主机带宽是不是瓶颈
+const netStats = { bytesOut: 0, msgsOut: 0, windowStart: Date.now(), lastRate: 0 };
+
 function send(ws, obj) {
   if (!ws || ws.readyState !== 1) return;
   try {
-    ws.send(JSON.stringify(obj));
+    const text = JSON.stringify(obj);
+    netStats.bytesOut += text.length;
+    netStats.msgsOut++;
+    ws.send(text);
   } catch {
     /* socket closing */
   }
@@ -87,9 +93,13 @@ function connection(ws, req) {
   c.send = (obj) => send(c.ws, obj);
   c.sendRaw = (text) => {
     if (c.ws.readyState === 1) {
+      netStats.bytesOut += text.length;
+      netStats.msgsOut++;
       try { c.ws.send(text); } catch { /* socket closing */ }
     }
   };
+  // 还没交给内核的待发字节数：房间据此判断这个客户端是不是网络跟不上（背压）
+  c.buffered = () => c.ws.bufferedAmount || 0;
   ws.on("message", (data) => onMessage(c, data));
   ws.on("close", () => onClose(c));
   ws.on("error", () => {});
@@ -391,6 +401,11 @@ function onMessage(c, data) {
       leaveRoom(c);
       break;
 
+    case "resync":
+      // 客户端增量快照的基准对不上（极少见）：下一帧发完整关键帧
+      c.snapEnc?.reset();
+      break;
+
     case "loadout": {
       // 商店里换了装备：从数据库重新读（不信客户端发来的物品 id）
       if (!c.userId) return;
@@ -505,9 +520,22 @@ function tickRooms() {
   const busy = Date.now() - start;
   if (busy > tickHealth.busyMax) tickHealth.busyMax = busy;
   if (start - tickHealth.windowStart >= 60000) {
+    const secs = (start - tickHealth.windowStart) / 1000;
+    netStats.lastRate = netStats.bytesOut / secs;
+    let skipped = 0;
+    for (const room of rooms.values()) {
+      skipped += room.snapSkipped || 0;
+      room.snapSkipped = 0;
+    }
     if (rooms.size && (tickHealth.gaps || tickHealth.busyMax > 15)) {
       console.warn(`[game] 过去 60s tick 卡顿 ${tickHealth.gaps} 次（间隔 >60ms），最长间隔 ${tickHealth.maxGap}ms，单次最长耗时 ${tickHealth.busyMax}ms。频繁出现说明主机 CPU 被限流 / 超售。`);
     }
+    if (skipped) {
+      console.warn(`[game] 过去 60s 有 ${skipped} 个快照因客户端网络积压被跳过；出口 ${(netStats.lastRate / 1024).toFixed(1)} KB/s。经常出现说明主机或玩家的带宽不够。`);
+    }
+    netStats.bytesOut = 0;
+    netStats.msgsOut = 0;
+    netStats.windowStart = start;
     tickHealth.gaps = 0;
     tickHealth.maxGap = 0;
     tickHealth.busyMax = 0;
@@ -645,6 +673,7 @@ export const gameStats = () => ({
   tickStalls: tickHealth.gaps,
   tickMaxGapMs: tickHealth.maxGap,
   tickBusyMaxMs: tickHealth.busyMax,
+  bytesOutPerSec: Math.round(netStats.lastRate),
 });
 
 /** 仅供测试：直接读写房间（模拟对局结束等） */

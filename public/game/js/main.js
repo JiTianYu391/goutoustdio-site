@@ -1502,6 +1502,9 @@ class Game {
     const weapon = WEAPONS[this.local.weapon] || WEAPONS.rifle;
     const frame = this.input.sample(weapon.auto);
     frame.seq = ++this.seq;
+    // 视角量化到 1e-4 弧度（≈0.006°，看不出来）：发出去的 JSON 短一半，且本地预测与服务器用的是同一个值
+    frame.yaw = Math.round(frame.yaw * 1e4) / 1e4;
+    frame.pitch = Math.round(frame.pitch * 1e4) / 1e4;
     this.localTime += TICK_DT;
 
     if (frame.slot) this._localSwitch(frame.slot);
@@ -1524,19 +1527,16 @@ class Game {
     this.history.push({ seq: frame.seq, frame, after: this._snapLocalForHistory() });
     if (this.history.length > 150) this.history.shift();
 
-    this.net.send({
-      t: "input",
-      seq: frame.seq,
-      keys: frame.keys,
-      yaw: frame.yaw,
-      pitch: frame.pitch,
-      fire: frame.fire,
-      reload: frame.reload,
-      aim: frame.aim,
-      slot: frame.slot,
-      ab: frame.ab || undefined,
-      rt: frame.fire && Number.isFinite(this.remoteRenderSt) ? +this.remoteRenderSt.toFixed(4) : undefined,
-    });
+    // 输入每秒 30 条：只带非零字段（服务器把缺省当作 0 / false），每条从 ~130 字节降到 ~50 字节
+    const msg = { t: "input", seq: frame.seq, yaw: frame.yaw, pitch: frame.pitch };
+    if (frame.keys) msg.keys = frame.keys;
+    if (frame.fire) msg.fire = 1;
+    if (frame.reload) msg.reload = 1;
+    if (frame.aim) msg.aim = 1;
+    if (frame.slot) msg.slot = frame.slot;
+    if (frame.ab) msg.ab = frame.ab;
+    if (frame.fire && Number.isFinite(this.remoteRenderSt)) msg.rt = +this.remoteRenderSt.toFixed(4);
+    this.net.send(msg);
   }
 
   // 本地预测施放技能：能放就立刻放（冲刺立刻位移、冷却图标立刻转），并把技能发给服务器；

@@ -1,4 +1,7 @@
-// 浏览器端的 WebSocket 客户端：握手、心跳测延迟、会话恢复。
+// 浏览器端的 WebSocket 客户端：握手、心跳测延迟、会话恢复、增量快照解码。
+
+import { PROTOCOL_VERSION } from "./shared.js";
+import { SnapshotDecoder } from "./netcodec.js";
 
 export class Net {
   constructor() {
@@ -12,6 +15,7 @@ export class Net {
     this.connected = false;
     this.welcome = null;
     this.manualClose = false;
+    this.snaps = new SnapshotDecoder();
   }
 
   on(type, fn) {
@@ -41,6 +45,7 @@ export class Net {
     }
     this.manualClose = false;
     this.connected = false;
+    this.snaps.reset();
     if (name) this.name = name;
     if (session !== undefined && session !== null) this.session = session;
 
@@ -72,7 +77,7 @@ export class Net {
       };
 
       ws.onopen = () => {
-        const hello = { t: "hello", v: 1, name: this.name };
+        const hello = { t: "hello", v: PROTOCOL_VERSION, name: this.name };
         if (this.session) hello.session = this.session;
         ws.send(JSON.stringify(hello));
       };
@@ -80,6 +85,16 @@ export class Net {
       ws.onmessage = (ev) => {
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.t === "snap") {
+          // 增量快照：还原成完整快照再交给游戏逻辑；基准对不上就请服务器下一帧发关键帧
+          if (ws !== this.ws) return;
+          const full = this.snaps.decode(msg);
+          if (!full) {
+            try { ws.send(JSON.stringify({ t: "resync" })); } catch { /* closing */ }
+            return;
+          }
+          msg = full;
+        }
         if (msg.t === "welcome") {
           this.session = msg.id;
           this.welcome = msg;

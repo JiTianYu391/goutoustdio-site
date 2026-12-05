@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { WebSocket } from "ws";
+import { SnapshotDecoder } from "../public/game/js/netcodec.js";
+import { PROTOCOL_VERSION } from "../public/game/js/shared.js";
 
 const tmpDir = mkdtempSync(path.join(tmpdir(), "gs-eco-"));
 process.env.DATA_DIR = tmpDir;
@@ -36,10 +38,16 @@ async function register(username) {
 function open(name, ck) {
   const ws = new WebSocket(`${base.replace("http", "ws")}/ws/game`, { headers: { origin: base, ...(ck ? { cookie: ck } : {}) } });
   const c = { ws, msgs: [], closed: false };
-  ws.on("message", (d) => { try { c.msgs.push(JSON.parse(d.toString())); } catch { /* ignore */ } });
+  const snaps = new SnapshotDecoder();
+  ws.on("message", (d) => {
+    let m;
+    try { m = JSON.parse(d.toString()); } catch { return; }
+    if (m.t === "snap") m = snaps.decode(m) || m;
+    c.msgs.push(m);
+  });
   ws.on("close", () => { c.closed = true; });
   return new Promise((resolve, reject) => {
-    ws.on("open", () => { ws.send(JSON.stringify({ t: "hello", v: 1, name })); resolve(c); });
+    ws.on("open", () => { ws.send(JSON.stringify({ t: "hello", v: PROTOCOL_VERSION, name })); resolve(c); });
     ws.on("error", reject);
   });
 }

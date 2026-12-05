@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { WebSocket } from "ws";
+import { SnapshotDecoder } from "../public/game/js/netcodec.js";
+import { PROTOCOL_VERSION } from "../public/game/js/shared.js";
 
 const tmpDir = mkdtempSync(path.join(tmpdir(), "gs-game-test-"));
 process.env.DATA_DIR = tmpDir;
@@ -35,14 +37,21 @@ after(() => {
 
 function open(name) {
   const ws = new WebSocket(`${base.replace("http", "ws")}/ws/game`);
-  const c = { ws, name, msgs: [], closed: false };
+  const c = { ws, name, msgs: [], closed: false, snaps: new SnapshotDecoder() };
   ws.on("message", (d) => {
-    try { c.msgs.push(JSON.parse(d.toString())); } catch { /* ignore */ }
+    let m;
+    try { m = JSON.parse(d.toString()); } catch { return; }
+    if (m.t === "snap") {
+      const full = c.snaps.decode(m);
+      assert.ok(full, "增量快照的基准应该总能对上");
+      m = full;
+    }
+    c.msgs.push(m);
   });
   ws.on("close", () => { c.closed = true; });
   return new Promise((resolve, reject) => {
     ws.on("open", () => {
-      ws.send(JSON.stringify({ t: "hello", v: 1, name }));
+      ws.send(JSON.stringify({ t: "hello", v: PROTOCOL_VERSION, name }));
       resolve(c);
     });
     ws.on("error", reject);

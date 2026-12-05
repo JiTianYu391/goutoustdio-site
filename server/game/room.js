@@ -44,6 +44,7 @@ import {
   serializeAbilities,
   serializeDash,
 } from "../../public/game/js/abilities.js";
+import { SnapshotEncoder } from "../../public/game/js/netcodec.js";
 
 const BOT_NAME = "训练机器人";
 const DISCONNECT_GRACE = 15000;
@@ -51,6 +52,9 @@ const MAX_QUEUED_INPUTS = 45; // 1.5s：服务器或网络卡一下时不丢输�
 // 延迟补偿最多回退 0.5s：覆盖 ~300ms ping + 100ms 插值，防止高延迟 / 伪造时间戳“打过去”。
 const MAX_UNLAG = 0.5;
 const BOT_REACT = 0.2;
+const MAX_EVENTS = 48;
+// 发送缓冲里积压超过这么多字节就跳过快照（增量快照每份约 0.1~0.4KB，16KB ≈ 落后 1 秒以上）
+const SNAPSHOT_BACKLOG_BYTES = 16 * 1024;
 
 let botSeqSeed = 100000;
 
@@ -713,27 +717,44 @@ export class Room {
     this.lastSnapshotAt = this.time;
     const events = this.pendingEvents;
     this.pendingEvents = [];
+    // 所有人共用的部分只序列化一次
+    const players = this.seats.filter(Boolean).map((s) => {
+      const info = serializePlayer(s);
+      info.respawn = s.alive ? 0 : Math.max(0, +(s.respawnAt - this.time).toFixed(2));
+      return info;
+    });
+    const score = [this.seats[0]?.kills || 0, this.seats[1]?.kills || 0];
+    const countdown = this.state === "countdown" ? Math.max(0, +(this.countdownEnd - this.time).toFixed(2)) : 0;
+    const now = +(Date.now() / 1000).toFixed(3);
+    const st = +this.time.toFixed(4);
     let sent = 0;
     for (const p of this.seats) {
       if (!p?.conn || p.connected === false) continue;
-      const base = serializePlayer(p);
-      p.conn.send({
-        t: "snapshot",
-        now: Date.now() / 1000,
-        st: +this.time.toFixed(4),
+      const conn = p.conn;
+      const evs = p.evBacklog?.length ? p.evBacklog.concat(events).slice(-MAX_EVENTS) : events;
+      // 背压（uWebSockets / Valve 的 rate 限速思路）：这个客户端的发送缓冲还积着没发出去的数据，
+      // 说明它的网络跟不上，再塞快照只会让队列越排越长、延迟越来越大。旧快照反正过时了，
+      // 这一帧先跳过，事件留到下一帧一起发；增量的基准是“上一份真正发出去的”，跳过不会错位。
+      const buffered = typeof conn.buffered === "function" ? conn.buffered() : 0;
+      if (!force && buffered > SNAPSHOT_BACKLOG_BYTES) {
+        p.evBacklog = evs;
+        this.snapSkipped = (this.snapSkipped || 0) + 1;
+        sent++;
+        continue;
+      }
+      p.evBacklog = null;
+      const enc = conn.snapEnc || (conn.snapEnc = new SnapshotEncoder());
+      // 完整状态只描述“世界”；you 里只放自己独有的字段，位置等由客户端从 players 里取，不再重复一遍
+      const state = {
         state: this.state,
-        countdown: this.state === "countdown" ? Math.max(0, +(this.countdownEnd - this.time).toFixed(2)) : 0,
-        score: [this.seats[0]?.kills || 0, this.seats[1]?.kills || 0],
+        countdown,
+        score,
         target: KILLS_TO_WIN,
         winner: this.winner,
         reason: this.endReason,
-        players: this.seats.filter(Boolean).map((s) => {
-          const info = serializePlayer(s);
-          info.respawn = s.alive ? 0 : Math.max(0, +(s.respawnAt - this.time).toFixed(2));
-          return info;
-        }),
+        players,
         you: {
-          ...base,
+          slot: p.slot,
           ack: p.lastAck || 0,
           rtt: +(p.rtt || 0.08).toFixed(3),
           reload: p.reloadEnd > this.time ? +(p.reloadEnd - this.time).toFixed(2) : 0,
@@ -743,8 +764,10 @@ export class Room {
           ult: Math.floor((p.ult || 0) * 10) / 10,
           dash: serializeDash(p),
         },
-        events,
-      });
+      };
+      const extra = { now, st };
+      if (evs.length) extra.ev = evs;
+      conn.send(enc.encode(state, extra));
       sent++;
     }
     if (!sent) {
