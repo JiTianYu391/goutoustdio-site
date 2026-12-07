@@ -17,6 +17,7 @@ import examRoutes from "./routes/exam.js";
 import gameRoutes from "./routes/game.js";
 import oauthRoutes, { oauthCleanup, SCOPES } from "./oauth.js";
 import paymentRoutes, { deliverDueEvents, paymentsCleanup } from "./payments.js";
+import gnothRoutes, { gnothDiscoveryHandler, attachGnothPresence, ensureOfficialGnothClient } from "./gnoth/index.js";
 import { attachGameServer } from "./game/index.js";
 
 const app = express();
@@ -47,6 +48,20 @@ const jsonSmall = express.json({ limit: "64kb" });
 const jsonMedium = express.json({ limit: "512kb" });
 const jsonUpload = express.json({ limit: "35mb" });
 app.use("/api", (req, res, next) => {
+  if (req.path === "/gnoth/v1/webhooks/spacepay") return next();
+  if (req.path.startsWith("/gnoth/v1/") && req.is("application/octet-stream")) return next();
+  if (req.path.startsWith("/gnoth/v1/")) {
+    if (["POST", "PUT"].includes(req.method) && (
+      /^\/gnoth\/v1\/dev\/apps\/[^/]+\/(?:media|builds\/upload)$/.test(req.path)
+      || /^\/gnoth\/v1\/apps\/[^/]+\/cloud\//.test(req.path)
+    )) {
+      return jsonUpload(req, res, next);
+    }
+    if (["POST", "PATCH", "PUT"].includes(req.method)) {
+      return jsonMedium(req, res, next);
+    }
+    return jsonSmall(req, res, next);
+  }
   const examUser = req.cookies?.[A.EXAM_COOKIE]
     ? A.sessionUser(req.cookies[A.EXAM_COOKIE])
     : (req.cookies?.[A.EXAM_DETACHED_COOKIE] === "1" ? null : req.user);
@@ -61,23 +76,31 @@ app.use("/api", (req, res, next) => {
   return jsonSmall(req, res, next);
 });
 
-// CSRF：SameSite=Lax + 写请求校验 Origin 与 Host 一致。退订链接自带签名，邮件客户端的一键退订没有 Origin，放行
+// CSRF：SameSite=Lax + 写请求校验 Origin 与 Host 一致。
+// 原生客户端 Bearer Token、游戏服务端 App Key、SpacePay 签名 Webhook 与邮件退订不依赖浏览器 Cookie，予以放行
 app.use("/api", (req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method) || req.path === "/unsubscribe") return next();
+  if (req.path.startsWith("/gnoth/")) {
+    if (req.path === "/gnoth/v1/webhooks/spacepay") return next();
+    if (/^Bearer\s+\S+/i.test(req.get("authorization") || "")) return next();
+    if (req.get("x-gnoth-app-key") || (req.path === "/gnoth/v1/tickets/verify" && req.method === "POST")) return next();
+  }
   const o = req.get("origin");
   try { if (o && new URL(o).host === req.get("host")) return next(); } catch { /* 非法 Origin */ }
   res.status(403).json({ error: "forbidden origin" });
 });
 
 db.prepare("SELECT id FROM users").all().forEach((r) => syncAdmin(r.id)); // 启动时按 ADMIN_EMAIL 全量同步
+ensureOfficialGnothClient();
 
 app.use("/api", authRoutes, mfaRoutes, accountRoutes, commentRoutes, ticketRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/exam", examRoutes);
 app.use("/api/game", gameRoutes);
+app.use("/api/gnoth", gnothRoutes);
 app.use("/api", (_req, res) => res.status(404).json({ error: "not found" }));
 
-// ---------- 开放平台：OAuth 2.0 端点 ----------
+// ---------- 开放平台：OAuth 2.0 与 Gnoth 平台发现端点 ----------
 app.use("/oauth", (_req, res, next) => { res.set("Cache-Control", "no-store"); res.set("X-Frame-Options", "DENY"); next(); });
 app.use("/oauth", oauthRoutes, paymentRoutes);
 app.get("/.well-known/oauth-authorization-server", (req, res) => {
@@ -85,6 +108,7 @@ app.get("/.well-known/oauth-authorization-server", (req, res) => {
   res.json({
     issuer: origin,
     authorization_endpoint: `${origin}/oauth/authorize`,
+    device_authorization_endpoint: `${origin}/oauth/device_authorization`,
     token_endpoint: `${origin}/oauth/token`,
     userinfo_endpoint: `${origin}/oauth/userinfo`,
     revocation_endpoint: `${origin}/oauth/revoke`,
@@ -92,7 +116,7 @@ app.get("/.well-known/oauth-authorization-server", (req, res) => {
     scopes_supported: Object.keys(SCOPES),
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
-    grant_types_supported: ["authorization_code", "refresh_token"],
+    grant_types_supported: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
     revocation_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
@@ -102,13 +126,14 @@ app.get("/.well-known/oauth-authorization-server", (req, res) => {
     service_documentation: `${origin}/docs/oauth`,
   });
 });
+app.get("/.well-known/gnoth-configuration", gnothDiscoveryHandler);
 
 // 浏览器端 WebAuthn 库直接取自 node_modules，版本与服务端一致
 app.get("/vendor/webauthn.js", (_req, res) =>
   res.type("js").sendFile(webauthnBundle));
 
 // 开放平台文档 /docs（无构建步骤，页面在 public/docs/）
-const DOC_PAGES = new Set(["index", "oauth", "tokens", "recharge", "webhooks", "errors", "example"]);
+const DOC_PAGES = new Set(["index", "oauth", "tokens", "recharge", "webhooks", "errors", "example", "gnoth"]);
 app.get("/docs", (_req, res) => res.sendFile(path.join(pub, "docs", "index.html")));
 app.get("/docs/:page", (req, res, next) => {
   const page = req.params.page.replace(/\.html$/, "");
@@ -119,6 +144,7 @@ app.get("/docs/:page", (req, res, next) => {
 const page = (file) => (_req, res) => res.sendFile(path.join(pub, file));
 for (const p of ["login", "register", "account", "verify", "forgot", "reset", "admin"]) app.get(`/${p}`, page(`${p}.html`));
 app.get(["/game", "/game/"], page("game/index.html"));
+app.get(["/gnoth", "/gnoth/:tab"], page("gnoth.html"));
 app.get(["/exam", "/exam/:tab"], page("exam.html"));
 app.get(["/support", "/support/:id"], page("support.html"));
 app.get("/u/:username", page("user.html"));
@@ -187,4 +213,5 @@ export { app };
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const server = app.listen(PORT, "0.0.0.0", () => console.log(`listening on :${PORT}`));
   attachGameServer(server);
+  attachGnothPresence(server);
 }

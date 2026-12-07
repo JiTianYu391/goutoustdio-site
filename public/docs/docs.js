@@ -13,6 +13,7 @@ const NAV = [
     { id: 'webhooks', title: '回调与验签', href: '/docs/webhooks' },
   ] },
   { group: '参考', items: [
+    { id: 'gnoth', title: 'Gnoth 客户端与 SDK', href: '/docs/gnoth' },
     { id: 'errors', title: '错误码与限流', href: '/docs/errors' },
     { id: 'example', title: '完整示例：小游戏', href: '/docs/example' },
   ] },

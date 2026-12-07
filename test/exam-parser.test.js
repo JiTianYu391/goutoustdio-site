@@ -477,7 +477,7 @@ test("全站主导航收敛为单一配置文件 nav-config.js", () => {
     ...readdirSync(pubDir).filter((f) => f.endsWith(".html")).map((f) => path.join(pubDir, f)),
     ...readdirSync(path.join(pubDir, "ota")).filter((f) => f.endsWith(".html")).map((f) => path.join(pubDir, "ota", f)),
   ];
-  assert.equal(mainPages.length, 21);
+  assert.equal(mainPages.length, 22);
 
   for (const file of mainPages) {
     const html = readFileSync(file, "utf8");
@@ -491,7 +491,7 @@ test("全站主导航收敛为单一配置文件 nav-config.js", () => {
 
   const docsDir = path.join(pubDir, "docs");
   const docPages = readdirSync(docsDir).filter((f) => f.endsWith(".html"));
-  assert.equal(docPages.length, 7);
+  assert.equal(docPages.length, 8);
   for (const f of docPages) {
     const html = readFileSync(path.join(docsDir, f), "utf8");
     assert.ok(html.includes('<script src="/js/nav-config.js"></script>'), `docs/${f} 应引入 /js/nav-config.js`);

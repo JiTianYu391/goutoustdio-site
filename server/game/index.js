@@ -585,6 +585,7 @@ export function attachGameServer(server) {
       socket.destroy();
       return;
     }
+    if (url.pathname === "/ws/gnoth") return;
     if (url.pathname !== "/ws/game") {
       socket.destroy();
       return;

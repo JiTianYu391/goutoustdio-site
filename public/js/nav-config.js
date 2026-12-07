@@ -57,6 +57,12 @@
       match: ["/docs"],
     },
     {
+      id: "gnoth",
+      label: "Gnoth",
+      href: "/gnoth",
+      match: ["/gnoth"],
+    },
+    {
       id: "game",
       label: "游戏",
       href: "/game",
@@ -88,6 +94,7 @@
   // 开放平台文档页（/docs/*）顶部关联链接，同样统一从此处维护
   var DOCS_TOP_NAV = [
     { label: "文档", href: "/docs", current: true },
+    { label: "Gnoth 平台", href: "/gnoth" },
     { label: "控制台", href: "https://pay.goutoustdio.top/merchant", rel: "noopener" },
     { label: "内部考试", href: "/exam" },
     { label: "问题反馈", href: "/support" },

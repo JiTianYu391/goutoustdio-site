@@ -8,6 +8,10 @@ mkdirSync(dir, { recursive: true });
 export const DATA_DIR = dir;
 export const EXAM_UPLOAD_DIR = path.join(dir, "exam_uploads");
 mkdirSync(EXAM_UPLOAD_DIR, { recursive: true });
+export const GNOTH_STORAGE_DIR = path.join(dir, "gnoth_storage");
+for (const sub of ["chunks", "packages", "saves", "media"]) {
+  mkdirSync(path.join(GNOTH_STORAGE_DIR, sub), { recursive: true });
+}
 
 export const db = new DatabaseSync(path.join(dir, "site.db"));
 db.exec(`
@@ -166,8 +170,207 @@ db.exec(`
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, client_id)
   );
+  CREATE TABLE IF NOT EXISTS oauth_device_codes (
+    device_code_hash TEXT PRIMARY KEY,
+    user_code TEXT NOT NULL UNIQUE,
+    client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', -- pending | approved | denied | consumed
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    interval_sec INTEGER NOT NULL DEFAULT 5,
+    last_poll_at INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS idx_oauth_tokens_refresh ON oauth_tokens(refresh_hash);
   CREATE INDEX IF NOT EXISTS idx_oauth_codes_client ON oauth_codes(client_id, user_id);
+  CREATE INDEX IF NOT EXISTS idx_oauth_device_exp ON oauth_device_codes(expires_at);
+`);
+
+// ---- Gnoth 游戏平台供给系统（商店 / 库 / 分发 / 云存档 / 成就统计 / 社交） ----
+db.exec(`
+  CREATE TABLE IF NOT EXISTS gnoth_apps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    title TEXT NOT NULL,
+    tagline TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    developer_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    publisher TEXT NOT NULL DEFAULT '',
+    app_type TEXT NOT NULL DEFAULT 'game',     -- game | dlc | tool
+    parent_app_id INTEGER REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    price_cents INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'CNY',
+    discount_pct INTEGER NOT NULL DEFAULT 0,
+    genres_json TEXT NOT NULL DEFAULT '[]',
+    platforms_json TEXT NOT NULL DEFAULT '["windows","linux"]',
+    icon_url TEXT NOT NULL DEFAULT '',
+    cover_url TEXT NOT NULL DEFAULT '',
+    screenshots_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'draft',      -- draft | pending_review | published | suspended
+    review_note TEXT NOT NULL DEFAULT '',
+    app_secret_hash TEXT,
+    app_secret_prefix TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_apps_status ON gnoth_apps(status, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_gnoth_apps_dev ON gnoth_apps(developer_user_id, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_gnoth_apps_parent ON gnoth_apps(parent_app_id);
+
+  CREATE TABLE IF NOT EXISTS gnoth_builds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL,                    -- windows | linux | macos | android | universal
+    version TEXT NOT NULL,
+    changelog TEXT NOT NULL DEFAULT '',
+    launch_exec TEXT NOT NULL DEFAULT '',
+    launch_args TEXT NOT NULL DEFAULT '',
+    delivery_mode TEXT NOT NULL DEFAULT 'chunks', -- chunks | package
+    total_size INTEGER NOT NULL DEFAULT 0,
+    manifest_json TEXT NOT NULL DEFAULT '{}',
+    package_file TEXT NOT NULL DEFAULT '',
+    package_name TEXT NOT NULL DEFAULT '',
+    package_sha256 TEXT NOT NULL DEFAULT '',
+    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_builds_app ON gnoth_builds(app_id, platform, id DESC);
+
+  CREATE TABLE IF NOT EXISTS gnoth_channels (
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL,
+    name TEXT NOT NULL,                        -- stable | beta | nightly ...
+    build_id INTEGER NOT NULL REFERENCES gnoth_builds(id) ON DELETE CASCADE,
+    branch_password_hash TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (app_id, platform, name)
+  );
+
+  CREATE TABLE IF NOT EXISTS gnoth_chunks (
+    sha256 TEXT PRIMARY KEY,
+    size_bytes INTEGER NOT NULL,
+    ref_app_id INTEGER REFERENCES gnoth_apps(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS gnoth_entitlements (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    source TEXT NOT NULL DEFAULT 'free',       -- free | purchase | cdkey | grant | developer
+    order_no TEXT NOT NULL DEFAULT '',
+    playtime_seconds INTEGER NOT NULL DEFAULT 0,
+    last_played_at INTEGER NOT NULL DEFAULT 0,
+    acquired_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    PRIMARY KEY (user_id, app_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_ent_app ON gnoth_entitlements(app_id);
+
+  CREATE TABLE IF NOT EXISTS gnoth_orders (
+    order_no TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'CNY',
+    status TEXT NOT NULL DEFAULT 'pending',    -- pending | paid | failed | refunded | expired
+    payment_provider TEXT NOT NULL DEFAULT 'virtual', -- spacepay | virtual
+    provider_payment_id TEXT NOT NULL DEFAULT '',
+    checkout_url TEXT NOT NULL DEFAULT '',
+    qr_url TEXT NOT NULL DEFAULT '',
+    idempotency_key TEXT,
+    created_at INTEGER NOT NULL,
+    paid_at INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_orders_user ON gnoth_orders(user_id, created_at DESC);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_gnoth_orders_idem ON gnoth_orders(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL AND idempotency_key <> '';
+
+  CREATE TABLE IF NOT EXISTS gnoth_cdkeys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL UNIQUE,
+    code_hint TEXT NOT NULL,
+    batch_note TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    redeemed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    redeemed_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_cdkeys_app ON gnoth_cdkeys(app_id, id DESC);
+
+  CREATE TABLE IF NOT EXISTS gnoth_cloud_saves (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    slot TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, app_id, slot)
+  );
+
+  CREATE TABLE IF NOT EXISTS gnoth_achievements (
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    ach_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    icon_url TEXT NOT NULL DEFAULT '',
+    hidden INTEGER NOT NULL DEFAULT 0,
+    points INTEGER NOT NULL DEFAULT 10,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (app_id, ach_key)
+  );
+
+  CREATE TABLE IF NOT EXISTS gnoth_user_achievements (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    ach_key TEXT NOT NULL,
+    unlocked_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, app_id, ach_key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_uach_app ON gnoth_user_achievements(app_id, ach_key);
+
+  CREATE TABLE IF NOT EXISTS gnoth_user_stats (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    stat_key TEXT NOT NULL,
+    stat_value REAL NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, app_id, stat_key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_stats_board ON gnoth_user_stats(app_id, stat_key, stat_value DESC);
+
+  CREATE TABLE IF NOT EXISTS gnoth_friendships (
+    user_low INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_high INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending',    -- pending | accepted | blocked
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_low, user_high)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_friends_high ON gnoth_friendships(user_high, status);
+
+  CREATE TABLE IF NOT EXISTS gnoth_wishlists (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, app_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS gnoth_reviews (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    recommended INTEGER NOT NULL DEFAULT 1,
+    body TEXT NOT NULL DEFAULT '',
+    playtime_at_review INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, app_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_reviews_app ON gnoth_reviews(app_id, updated_at DESC);
 `);
 
 // ---- 开放平台 v2：令牌家族（refresh 重放检测）、授权码回溯撤销、应用回调与 SpacePay 中继 ----

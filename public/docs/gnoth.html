@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gnoth 客户端与游戏 SDK 接入文档 · GoutouStdio 开放平台</title>
+<meta name="description" content="Gnoth 原生桌面/移动应用与入驻游戏对接 GoutouStdio 供给系统的完整协议：自动发现、RFC 8252 回环 PKCE、RFC 8628 设备码扫码登录、Wharf 分块更新、Session Ticket、云存档、成就统计与 WebSocket 在线状态。">
+<meta name="theme-color" content="#05060a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f7fb" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body class="doc" data-page="gnoth">
+<script src="/js/theme-init.js"></script>
+<header class="doc-header" id="docHeader"></header>
+<div class="doc-scrim" id="docScrim"></div>
+<div class="doc-shell">
+  <aside class="doc-side" id="docSide">
+    <div class="doc-search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="docSearch" type="search" placeholder="搜索文档" aria-label="搜索文档"></div>
+    <nav class="doc-nav" id="docNav" aria-label="文档目录"></nav>
+  </aside>
+  <main class="doc-main">
+    <article class="doc-article">
+      <h1>Gnoth 客户端与游戏 SDK 协议</h1>
+      <p class="lede">Gnoth 是面向桌面端与移动端的原生游戏平台客户端，底层直接复用 <b>GoutouStdio 账号体系</b>。本站作为 Gnoth 平台供给后端，提供自动发现、原生应用 OAuth 2.0、商店/库、分块增量分发、Steamworks 风格会话票据、云存档、成就统计与实时好友在线状态。</p>
+
+      <div class="callout info"><span class="ico">i</span><span>原生客户端所有请求使用 <code>Authorization: Bearer gs_at_…</code>，无需浏览器 Cookie 或 <code>Origin</code> 头；游戏后端服务器校验票据与解锁成就使用 <code>X-Gnoth-App-Key: gnoth_sk_…</code>。</span></div>
+
+      <h2 id="discovery">1. 自动发现端点</h2>
+      <div class="endpoint"><span class="method get">GET</span><code>https://goutoustdio.top/.well-known/gnoth-configuration</code></div>
+      <p>Gnoth 客户端启动时拉取此 JSON，即可拿到官方 <code>client_id</code>（<code>gs_app_gnoth</code>）、API 根路径、WebSocket 地址、OAuth 端点及分块/云存档配额上限。</p>
+
+      <h2 id="native-auth">2. 原生应用登录（PKCE 回环 / 协议 / 扫码设备码）</h2>
+      <p>官方预置公共客户端 <code>gs_app_gnoth</code> 已放行三类原生回调：</p>
+      <ul>
+        <li><code>gnoth://oauth/callback</code>（自定义协议拉起桌面/移动客户端，RFC 8252 §7.1）</li>
+        <li><code>http://127.0.0.1:&lt;任意空闲端口&gt;/oauth/callback</code>（客户端临时监听本地回环端口，RFC 8252 §7.3）</li>
+        <li><code>http://localhost:&lt;任意空闲端口&gt;/oauth/callback</code></li>
+      </ul>
+      <p>支持的全量 Gnoth scope：<code>profile email gnoth.library gnoth.cloud gnoth.stats gnoth.social gnoth.store</code>。</p>
+
+      <h3 id="device-flow">扫码 / 设备码登录（RFC 8628）</h3>
+      <div class="endpoint"><span class="method post">POST</span><code>https://goutoustdio.top/oauth/device_authorization</code></div>
+      <div class="codeblock">
+        <div class="code-head"><div class="lang-tabs"><button class="active" data-lang="curl">1. 申请设备码</button><button data-lang="poll">2. 轮询换令牌</button></div><button class="copy">复制</button></div>
+<pre data-lang="curl">curl -X POST https://goutoustdio.top/oauth/device_authorization \
+  -H "Content-Type: application/json" \
+  -d '{
+    "client_id": "gs_app_gnoth",
+    "scope": "profile gnoth.library gnoth.cloud gnoth.stats gnoth.social gnoth.store"
+  }'
+# 返回 device_code、user_code（如 ABCD-2345）、verification_uri_complete、qr_svg_url、interval</pre>
+<pre data-lang="poll" hidden>curl -X POST https://goutoustdio.top/oauth/token \
+  -H "Content-Type: application/json" \
+  -d '{
+    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+    "client_id": "gs_app_gnoth",
+    "device_code": "gs_dc_..."
+  }'
+# 等待中返回 400 authorization_pending；用户在手机/浏览器确认后返回 access_token + refresh_token</pre>
+      </div>
+
+      <h2 id="store-library">3. 商店、游戏库、购买与 CD-Key</h2>
+      <table class="doc-table">
+        <thead><tr><th>端点</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>GET /api/gnoth/v1/store/apps</code></td><td>商店列表，支持 <code>q</code>、<code>genre</code>、<code>platform</code>、<code>freeOnly</code>、<code>onSale</code>、<code>sort</code></td></tr>
+          <tr><td><code>GET /api/gnoth/v1/store/apps/:appId</code></td><td>游戏详情、DLC 列表、通道版本与成就清单</td></tr>
+          <tr><td><code>GET /api/gnoth/v1/library</code></td><td>当前玩家已拥有游戏库、游玩时长、成就进度与云存档数</td></tr>
+          <tr><td><code>POST /api/gnoth/v1/apps/:appId/claim</code></td><td>免费游戏一键入库</td></tr>
+          <tr><td><code>POST /api/gnoth/v1/orders</code></td><td>创建付费订单（支持 <code>Idempotency-Key</code> 幂等；配置 SpacePay 后返回 <code>checkout_url</code> 与 <code>qr_url</code>）</td></tr>
+          <tr><td><code>POST /api/gnoth/v1/keys/redeem</code></td><td>输入 <code>GNOTH-XXXX-XXXX-XXXX</code> 激活码兑换游戏或 DLC</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="depot">4. 版本分发：Wharf 分块增量与 Range 断点续传</h2>
+      <p>支持两种分发模式：面向大型游戏的 <b>Wharf 风格内容寻址分块</b>（<code>gnoth-wharf-v1</code>，按 SHA-256 块去重与增量同步）以及面向小型独立游戏的 <b>单包直传 + HTTP Range 断点续传</b>（<code>gnoth-package-v1</code>）。</p>
+      <table class="doc-table">
+        <thead><tr><th>角色 / 端点</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>POST /api/gnoth/v1/dev/apps/:appId/chunks/check</code></td><td>开发者工具提交待传分块 SHA-256 列表，服务端返回 <code>missing</code> 缺失块</td></tr>
+          <tr><td><code>PUT /api/gnoth/v1/dev/apps/:appId/chunks/:sha256</code></td><td>上传单个分块（<code>application/octet-stream</code>），服务端强制校验 SHA-256</td></tr>
+          <tr><td><code>POST /api/gnoth/v1/dev/apps/:appId/builds</code></td><td>提交 <code>manifest</code> 发布新版本并可选切换通道（如 <code>stable</code> / <code>beta</code>）</td></tr>
+          <tr><td><code>POST /api/gnoth/v1/dev/apps/:appId/builds/upload</code></td><td>单包直传（<code>octet-stream</code> 或 JSON Base64），自动生成 SHA-256 与清单</td></tr>
+          <tr><td><code>GET /api/gnoth/v1/apps/:appId/channels?platform=windows</code></td><td>客户端获取可用通道与最新 <code>buildId</code>（支持私有测试分支密码）</td></tr>
+          <tr><td><code>GET /api/gnoth/v1/apps/:appId/builds/:buildId/manifest</code></td><td>拉取完整文件与分块清单，与本地文件比对后仅下载差异块</td></tr>
+          <tr><td><code>GET /api/gnoth/v1/apps/:appId/chunks/:sha256</code></td><td>下载不可变分块（带 <code>ETag</code> 与 <code>X-Gnoth-SHA256</code>）</td></tr>
+          <tr><td><code>GET /api/gnoth/v1/apps/:appId/builds/:buildId/download</code></td><td>单包下载，完整支持 <code>Range: bytes=start-end</code>（<code>206 Partial Content</code>）</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="tickets">5. 游戏内鉴权：App Session Ticket</h2>
+      <p>类似 Steamworks <code>GetAuthTicketForWebAPI</code>：Gnoth 客户端在拉起游戏前换取 15 分钟有效的 HMAC-SHA256 签名票据，通过环境变量或 IPC 交给游戏本体；游戏服务器收到后向本站验签并确认所有权与 DLC。</p>
+      <div class="codeblock">
+        <div class="code-head"><div class="lang-tabs"><button class="active" data-lang="client">客户端申请票据</button><button data-lang="server">游戏服务端验签</button></div><button class="copy">复制</button></div>
+<pre data-lang="client">POST /api/gnoth/v1/tickets
+Authorization: Bearer gs_at_...
+Content-Type: application/json
+
+{ "appId": 1 }
+// 返回 { "ticket": "gs_tkt_...", "owned": true, "dlcs": [2], "expiresAt": ... }</pre>
+<pre data-lang="server" hidden>POST /api/gnoth/v1/tickets/verify
+X-Gnoth-App-Key: gnoth_sk_...
+Content-Type: application/json
+
+{ "appId": 1, "ticket": "gs_tkt_..." }
+// 返回 { "valid": true, "user": { "sub": "42", "username": "alice" }, "owned": true, "dlcs": [2] }</pre>
+      </div>
+
+      <h2 id="player">6. 云存档、成就、统计与游玩时长</h2>
+      <ul>
+        <li><b>云存档（乐观锁）</b>：<code>GET /api/gnoth/v1/apps/:appId/cloud</code> 列出槽位，<code>GET / PUT / DELETE /api/gnoth/v1/apps/:appId/cloud/&lt;slot&gt;</code> 读写二进制存档。写入时传 <code>X-Gnoth-Base-Revision</code>，若云端已被另一台设备更新则返回 <code>409 Conflict</code> 与远端元数据，供 Gnoth 客户端弹出冲突选择窗；传 <code>?force=1</code> 可强制覆盖。</li>
+        <li><b>成就与统计</b>：<code>GET /api/gnoth/v1/apps/:appId/achievements</code> 返回全服解锁率；<code>POST .../achievements/:key/unlock</code>（用户令牌或游戏服务端 <code>X-Gnoth-App-Key</code>）幂等解锁并通过 WebSocket 实时推弹窗事件；<code>PUT .../stats</code> 支持 <code>set / inc / max / min</code> 原子更新，<code>GET .../leaderboard/:statKey</code> 拉取排行榜。</li>
+        <li><b>游玩时长心跳</b>：游戏运行时每 1–5 分钟上报 <code>POST /api/gnoth/v1/apps/:appId/playtime/heartbeat</code>（<code>{ "deltaSeconds": 60, "richPresence": { "state": "匹配中" } }</code>）。</li>
+      </ul>
+
+      <h2 id="realtime">7. 好友与实时 WebSocket 在线状态</h2>
+      <div class="endpoint"><span class="method get">WSS</span><code>wss://goutoustdio.top/ws/gnoth?token=gs_at_…</code></div>
+      <p>也支持通过握手头 <code>Authorization: Bearer gs_at_…</code> 认证。连接成功后服务器下发 <code>hello</code>（含所有好友当前在线/游玩状态），客户端可随时发送状态变更：</p>
+      <div class="codeblock">
+        <div class="code-head"><div class="lang-tabs"><button class="active" data-lang="json">客户端上报「正在游玩」</button></div><button class="copy">复制</button></div>
+<pre data-lang="json">{
+  "type": "presence",
+  "status": "ingame",
+  "appId": 1,
+  "richPresence": {
+    "state": "排位赛 3v3",
+    "details": "地图：空间站核心",
+    "partySize": 2,
+    "partyMax": 3
+  }
+}</pre>
+      </div>
+      <p>所有在线好友将实时收到 <code>friend_presence</code> 推送；好友申请、通过与成就解锁同样通过该通道实时送达。</p>
+    </article>
+  </main>
+</div>
+<script src="/js/vendor/gsap.min.js"></script>
+<script src="/js/vendor/ScrollTrigger.min.js"></script>
+<script src="/js/vendor/SplitText.min.js"></script>
+<script src="/js/vendor/lenis.min.js"></script>
+<script src="/js/nav-config.js"></script>
+<script src="/docs/docs.js"></script>
+<script src="/docs/docs-motion.js"></script>
+</body>
+</html>

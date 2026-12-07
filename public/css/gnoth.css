@@ -1,0 +1,286 @@
+/* Gnoth 平台供给门户 & Gnothworks 开发者控制台样式 */
+
+.gnoth-topbar {
+  padding-block: 1rem;
+  border-bottom: 1px solid var(--ui-border);
+  background: color-mix(in srgb, var(--pg-bg-raised) 86%, transparent);
+}
+.gnoth-topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.gnoth-brand { display: grid; gap: .25rem; }
+.gnoth-title-row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.gnoth-title-row h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -.015em;
+  color: var(--pg-fg-1);
+}
+.gnoth-sub { margin: 0; font-size: var(--pg-text-xs); color: var(--pg-fg-3); }
+.gnoth-top-actions { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+
+.gnoth-workspace { padding-block: 1.5rem 3.5rem; }
+.gnoth-shell {
+  display: grid;
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+.gnoth-sidebar {
+  position: sticky;
+  top: calc(var(--pg-header-h, 4rem) + 1rem);
+  display: grid;
+  gap: 1.15rem;
+  padding: .35rem 0;
+}
+.gnoth-nav-group { display: grid; gap: .2rem; }
+.gnoth-nav-label {
+  padding: .2rem .65rem .35rem;
+  font-family: var(--pg-font-mono);
+  font-size: .68rem;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--pg-fg-3);
+}
+.gnoth-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  width: 100%;
+  padding: .5rem .72rem;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r);
+  background: transparent;
+  color: var(--pg-fg-2);
+  font: inherit;
+  font-size: var(--pg-text-sm);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease, border-color .12s ease;
+}
+.gnoth-nav-item:hover { color: var(--pg-fg-1); background: var(--pg-bg-sunken); }
+.gnoth-nav-item[aria-selected="true"] {
+  color: var(--pg-fg-1);
+  font-weight: 600;
+  background: var(--pg-bg-raised);
+  border-color: var(--ui-border);
+  box-shadow: inset 2px 0 0 var(--pg-accent);
+}
+
+.gnoth-stage { min-width: 0; display: grid; gap: 1rem; }
+
+.gnoth-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.gnoth-bar-left, .gnoth-bar-right { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.gnoth-bar-left input[type="search"],
+.gnoth-bar-left input[type="text"],
+.gnoth-bar-left select { width: auto; }
+.ui select {
+  appearance: auto;
+  -webkit-appearance: menulist;
+  background-image: none;
+  padding-right: .55rem;
+}
+
+.gnoth-card {
+  padding: 1.1rem 1.2rem;
+  border-radius: var(--pg-radius-lg);
+  background: var(--pg-bg-raised);
+  border: 1px solid var(--ui-border);
+  display: grid;
+  gap: .85rem;
+}
+.gnoth-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.gnoth-card-head h2, .gnoth-card-head h3 {
+  margin: 0;
+  font-size: .98rem;
+  font-weight: 600;
+}
+
+.gnoth-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .85rem;
+}
+.gnoth-kpi {
+  padding: .9rem 1rem;
+  border-radius: var(--pg-radius-lg);
+  background: var(--pg-bg-raised);
+  border: 1px solid var(--ui-border);
+  display: grid;
+  gap: .25rem;
+}
+.gnoth-kpi .k { font-size: var(--pg-text-xs); color: var(--pg-fg-3); }
+.gnoth-kpi .v {
+  font-family: var(--pg-font-mono);
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--pg-fg-1);
+}
+
+/* 商店卡片网格 */
+.gnoth-store-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
+  gap: 1rem;
+}
+.gnoth-app-card {
+  border-radius: var(--pg-radius-lg);
+  background: var(--pg-bg-raised);
+  border: 1px solid var(--ui-border);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color .15s ease, transform .15s ease;
+}
+.gnoth-app-card:hover {
+  border-color: var(--pg-line-strong);
+  transform: translateY(-2px);
+}
+.gnoth-cover {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pg-accent) 26%, var(--pg-bg-sunken)), var(--pg-bg-sunken));
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.gnoth-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gnoth-cover-fallback {
+  font-family: var(--pg-font-mono);
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--pg-fg-3);
+}
+.gnoth-app-body {
+  padding: .9rem 1rem 1rem;
+  display: grid;
+  gap: .55rem;
+  flex: 1;
+  align-content: space-between;
+}
+.gnoth-app-title {
+  margin: 0;
+  font-size: .98rem;
+  font-weight: 600;
+  color: var(--pg-fg-1);
+}
+.gnoth-app-tagline {
+  margin: 0;
+  font-size: var(--pg-text-xs);
+  color: var(--pg-fg-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.gnoth-tags { display: flex; flex-wrap: wrap; gap: .35rem; }
+.gnoth-app-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding-top: .55rem;
+  border-top: 1px solid var(--ui-border);
+}
+.gnoth-price {
+  font-family: var(--pg-font-mono);
+  font-weight: 700;
+  font-size: .9rem;
+  color: var(--pg-fg-1);
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+.gnoth-price del { color: var(--pg-fg-3); font-weight: 400; font-size: .78rem; }
+
+/* 好友在线状态点 */
+.presence-dot {
+  width: .55rem;
+  height: .55rem;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+  background: var(--pg-fg-3);
+}
+.presence-dot.is-online { background: var(--ui-success); }
+.presence-dot.is-ingame { background: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, .22); }
+.presence-dot.is-away { background: #f59e0b; }
+.presence-dot.is-busy { background: var(--ui-danger); }
+
+.gnoth-kv {
+  display: grid;
+  gap: .45rem;
+  padding: .85rem 1rem;
+  border-radius: var(--ui-r);
+  background: var(--pg-bg-sunken);
+  border: 1px solid var(--ui-border);
+  font-size: var(--pg-text-xs);
+}
+.gnoth-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.gnoth-kv code {
+  font-family: var(--pg-font-mono);
+  color: var(--pg-fg-1);
+  word-break: break-all;
+}
+
+.gnoth-code-box {
+  margin: 0;
+  padding: .85rem 1rem;
+  border-radius: var(--ui-r);
+  background: var(--pg-bg-sunken);
+  border: 1px solid var(--ui-border);
+  font-family: var(--pg-font-mono);
+  font-size: .78rem;
+  line-height: 1.55;
+  overflow-x: auto;
+  color: var(--pg-fg-1);
+}
+
+.gnoth-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.gnoth-modal { width: min(100% - 1.5rem, 44rem); }
+.gnoth-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+
+@media (max-width: 58rem) {
+  .gnoth-shell { grid-template-columns: minmax(0, 1fr); }
+  .gnoth-sidebar { position: static; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
+  .gnoth-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gnoth-split, .gnoth-form-grid { grid-template-columns: minmax(0, 1fr); }
+}

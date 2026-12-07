@@ -9,7 +9,7 @@
 //   node scripts/create-app.mjs webhook gs_app_xxx --webhook-url https://… --spacepay-secret whsec_… [--rotate]
 import { parseArgs } from "node:util";
 import { db } from "../server/db.js";
-import { createClient, getClient, updateClientWebhook, validRedirectUri } from "../server/oauth.js";
+import { createClient, getClient, updateClientWebhook, validRedirectUri, SCOPES } from "../server/oauth.js";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -69,14 +69,18 @@ if (positionals[0] === "webhook") {
 const name = (values.name || "").trim();
 const redirects = (values.redirect || []).map((s) => s.trim()).filter(Boolean);
 const scopes = String(values.scope || "profile").split(/[\s,]+/).filter(Boolean);
-const bad = scopes.filter((s) => !["profile", "email"].includes(s));
+const allowedScopes = Object.keys(SCOPES);
+const bad = scopes.filter((s) => !allowedScopes.includes(s));
 
 if (!name || name.length > 60) { console.error("缺少 --name（1–60 字符）"); process.exit(1); }
 if (!redirects.length) { console.error("缺少 --redirect，例如 --redirect http://localhost:5173/oauth/callback"); process.exit(1); }
 for (const u of redirects) {
-  if (!validRedirectUri(u)) { console.error(`回调地址不合法：${u}（必须是 https，或本机 http://localhost）`); process.exit(1); }
+  if (!validRedirectUri(u)) {
+    console.error(`回调地址不合法：${u}（支持 https://、本机 http://localhost|127.0.0.1 或自定义原生协议如 gnoth://oauth/callback）`);
+    process.exit(1);
+  }
 }
-if (bad.length) { console.error(`不支持的 scope：${bad.join(" ")}（可选 profile、email）`); process.exit(1); }
+if (bad.length) { console.error(`不支持的 scope：${bad.join(" ")}（可选：${allowedScopes.join("、")}）`); process.exit(1); }
 
 let out;
 try {
