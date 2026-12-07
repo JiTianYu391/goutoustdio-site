@@ -446,11 +446,19 @@ test("4. 购游订单（SpacePay HMAC 验签发货）、免费入库、CD-Key �
   assert.equal(rangeRes.text, "ABCDEFGHIJ");
   assert.match(rangeRes.headers.get("content-range"), /^bytes 10-19\//);
 
-  // 开发者生成 CD-Key -> gamer2 兑换激活码入库（重复兑换 409）
+  // 开发者生成 4×4 CD-Key -> gamer2 预览并兑换激活码入库（重复兑换 409）
   const genKeys = await api("POST", `/api/gnoth/v1/dev/apps/${paidAppId}/keys`, { count: 2, batchNote: "媒体测试" }, { bearer: devToken });
   assert.equal(genKeys.status, 201);
   const key1 = genKeys.json.keys[0];
-  assert.match(key1, /^GNOTH-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.match(key1, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.ok(genKeys.json.csv.includes(key1));
+
+  // 步骤 1：预览不消耗激活码，支持从整段粘贴文本提取
+  const prev = await api("POST", "/api/gnoth/v1/keys/preview", { code: `请尽快兑换：${key1.toLowerCase()} 祝游玩愉快` }, { bearer: friendToken });
+  assert.equal(prev.status, 200);
+  assert.equal(prev.json.canRedeem, true);
+  assert.equal(prev.json.app.id, paidAppId);
+  assert.equal(prev.json.account.username, "gamer2");
 
   const red = await api("POST", "/api/gnoth/v1/keys/redeem", { code: key1 }, { bearer: friendToken });
   assert.equal(red.status, 200);
@@ -619,11 +627,183 @@ test("6. 好友、WebSocket /ws/gnoth 实时在线状态推送、愿望单、实
   assert.equal(ownerRev.json.playtimeSeconds, 180);
 
   // Web 门户与文档路由返回 200 且严格零内联 script
-  for (const route of ["/gnoth", "/gnoth/store", "/docs/gnoth"]) {
+  for (const route of ["/gnoth", "/gnoth/store", "/gnoth/redeem", "/docs/gnoth"]) {
     const r = await fetch(`${base}${route}`);
     assert.equal(r.status, 200, route);
     const html = await r.text();
     const inlineScripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>/gi)];
     assert.equal(inlineScripts.length, 0, `${route} 不应包含内联 script`);
   }
+});
+
+test("7. 成熟 CD-Key 全生命周期：4×4 校验位、孤儿 DLC 拦截、捆绑码、测试覆盖码、活动公码、管理员签发/查询/追溯作废与防爆破锁定", async () => {
+  const { generateStandardCdKey, verifyStandardKeyBody } = await import("../server/gnoth/keys.js");
+
+  // 额外注册两个干净玩家用于测孤儿 DLC、活动多人码与防爆破锁定
+  const u3 = await registerUser("gamer3", "gamer3@goutoustdio.top", "gamer-pass-789");
+  const u4 = await registerUser("gamer4", "gamer4@goutoustdio.top", "gamer-pass-012");
+
+  // A. 校验位与防混淆字符快速拦截（不入库直接 400）
+  const sampleKey = generateStandardCdKey();
+  assert.match(sampleKey, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.equal(verifyStandardKeyBody(sampleKey.replace(/-/g, "")), true);
+  // 篡改最后一位校验位 -> 400 INVALID_CHECK_DIGIT
+  const badCheck = sampleKey.slice(0, -1) + (sampleKey.endsWith("A") ? "B" : "A");
+  const rBadCheck = await api("POST", "/api/gnoth/v1/keys/preview", { code: badCheck }, { cookie: u3.cookie });
+  assert.equal(rBadCheck.status, 400);
+  assert.equal(rBadCheck.json.errorCode, "INVALID_CHECK_DIGIT");
+  // 含 0/O/1/I -> 400 AMBIGUOUS_CHAR
+  const rAmbig = await api("POST", "/api/gnoth/v1/keys/preview", { code: "ABCD-EFGH-0O1I-2345" }, { cookie: u3.cookie });
+  assert.equal(rAmbig.status, 400);
+  assert.equal(rAmbig.json.errorCode, "AMBIGUOUS_CHAR");
+
+  // B. 管理员全站签发 CD-Key（非管理员 403；管理员可为任意开发者的游戏与 DLC 签发）
+  const nonAdminGen = await api("POST", "/api/gnoth/v1/admin/keys", { appId: dlcAppId, count: 1 }, { cookie: u3.cookie });
+  assert.equal(nonAdminGen.status, 403);
+
+  const adminDlcBatch = await api("POST", "/api/gnoth/v1/admin/keys", {
+    appId: dlcAppId,
+    batchName: "管理员签发 DLC 单码",
+    keyType: "standard",
+    count: 1,
+  }, { cookie: adminCookie });
+  assert.equal(adminDlcBatch.status, 201);
+  const dlcKey = adminDlcBatch.json.keys[0];
+  assert.match(dlcKey, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+  // C. 孤儿 DLC 前置拦截：gamer3 未拥有本体 paidAppId -> 预览与兑换均被拦截且不消耗激活码
+  const dlcPrev = await api("POST", "/api/gnoth/v1/keys/preview", { code: dlcKey }, { cookie: u3.cookie });
+  assert.equal(dlcPrev.status, 200);
+  assert.equal(dlcPrev.json.canRedeem, false);
+  assert.equal(dlcPrev.json.blockingCode, "DLC_MISSING_BASE_GAME");
+  assert.equal(dlcPrev.json.missingBaseApp.id, paidAppId);
+
+  const dlcRedFail = await api("POST", "/api/gnoth/v1/keys/redeem", { code: dlcKey }, { cookie: u3.cookie });
+  assert.equal(dlcRedFail.status, 409);
+  assert.equal(dlcRedFail.json.errorCode, "DLC_MISSING_BASE_GAME");
+
+  // 管理员签发「本体 + DLC 捆绑码」-> gamer3 一次兑换同时获得本体和 DLC！
+  const bundleBatch = await api("POST", "/api/gnoth/v1/admin/keys", {
+    appId: paidAppId,
+    extraAppIds: [dlcAppId],
+    batchName: "豪华捆绑典藏批",
+    keyType: "standard",
+    count: 2,
+  }, { cookie: adminCookie });
+  assert.equal(bundleBatch.status, 201);
+  const bundleKey1 = bundleBatch.json.keys[0];
+  const bundleKey2 = bundleBatch.json.keys[1];
+
+  const bRed = await api("POST", "/api/gnoth/v1/keys/redeem", { code: bundleKey1 }, { cookie: u3.cookie });
+  assert.equal(bRed.status, 200);
+  assert.equal(bRed.json.grantedApps.length, 2);
+  // 再次兑换未消耗的 dlcKey -> 因为已拥有 DLC 返回 ALREADY_OWNED 且仍不消耗
+  const dlcRedAlready = await api("POST", "/api/gnoth/v1/keys/redeem", { code: dlcKey }, { cookie: u3.cookie });
+  assert.equal(dlcRedAlready.status, 409);
+  assert.equal(dlcRedAlready.json.errorCode, "ALREADY_OWNED");
+  // gamer2 拥有本体 paidAppId 但没 DLC -> 现在可以成功兑换 dlcKey！
+  const dlcRedOk = await api("POST", "/api/gnoth/v1/keys/redeem", { code: dlcKey }, { bearer: friendToken });
+  assert.equal(dlcRedOk.status, 200);
+
+  // 玩家兑换记录查询
+  const hist = await api("GET", "/api/gnoth/v1/keys/history", undefined, { cookie: u3.cookie });
+  assert.equal(hist.status, 200);
+  assert.equal(hist.json.history.length, 1);
+  assert.match(hist.json.history[0].hint, /^[A-Z2-9]{4}-\*{4}-\*{4}-[A-Z2-9]{4}$/);
+
+  // D. Steamworks 密钥类型：未上架草稿游戏 -> standard 码被拦截，beta_override 码可提前激活
+  const draftApp = await api("POST", "/api/gnoth/v1/dev/apps", {
+    title: "未发布内测新作",
+    slug: "unreleased-beta-game",
+    priceCents: 6800,
+  }, { bearer: devToken });
+  assert.equal(draftApp.status, 201);
+  const draftId = draftApp.json.app.id;
+
+  const stdDraftKey = (await api("POST", `/api/gnoth/v1/dev/apps/${draftId}/keys`, {
+    count: 1, keyType: "standard", batchName: "正式零售预印",
+  }, { bearer: devToken })).json.keys[0];
+  const betaDraftKey = (await api("POST", `/api/gnoth/v1/dev/apps/${draftId}/keys`, {
+    count: 1, keyType: "beta_override", batchName: "媒体提前内测",
+  }, { bearer: devToken })).json.keys[0];
+
+  const rUnpub = await api("POST", "/api/gnoth/v1/keys/redeem", { code: stdDraftKey }, { cookie: u3.cookie });
+  assert.equal(rUnpub.status, 409);
+  assert.equal(rUnpub.json.errorCode, "APP_UNPUBLISHED");
+
+  const rBetaOk = await api("POST", "/api/gnoth/v1/keys/redeem", { code: betaDraftKey }, { cookie: u3.cookie });
+  assert.equal(rBetaOk.status, 200);
+  assert.equal(rBetaOk.json.app.id, draftId);
+
+  // E. 活动多人公码（customCode + maxUses=2）：每人限领 1 次，领满 2 次后第 3 人被拒
+  const promoRes = await api("POST", "/api/gnoth/v1/admin/keys", {
+    appId: freeAppId,
+    keyType: "promo",
+    customCode: "GNOTH-STAR-2026",
+    maxUses: 2,
+    batchName: "周年活动口令",
+  }, { cookie: adminCookie });
+  assert.equal(promoRes.status, 201);
+
+  assert.equal((await api("POST", "/api/gnoth/v1/keys/redeem", { code: "gnoth-star-2026" }, { cookie: u3.cookie })).status, 200);
+  const promoDup = await api("POST", "/api/gnoth/v1/keys/redeem", { code: "GNOTH-STAR-2026" }, { cookie: u3.cookie });
+  assert.equal(promoDup.status, 409);
+  assert.equal(promoDup.json.errorCode, "ALREADY_REDEEMED_BY_YOU");
+  assert.equal((await api("POST", "/api/gnoth/v1/keys/redeem", { code: "GNOTH-STAR-2026" }, { cookie: u4.cookie })).status, 200);
+  const promoEmpty = await api("POST", "/api/gnoth/v1/keys/redeem", { code: "GNOTH-STAR-2026" }, { bearer: friendToken });
+  assert.equal(promoEmpty.status, 409);
+  assert.equal(promoEmpty.json.errorCode, "KEY_DEPLETED");
+
+  // F. 管理员全站单码查询 + 仅禁新用作废 + 追溯收回权限作废（不误伤付费购买者）
+  const admLook = await api("POST", "/api/gnoth/v1/admin/keys/lookup", { code: bundleKey1 }, { cookie: adminCookie });
+  assert.equal(admLook.status, 200);
+  assert.equal(admLook.json.found, true);
+  assert.equal(admLook.json.app.id, paidAppId);
+  assert.equal(admLook.json.redemptions[0].username, "gamer3");
+
+  // 仅禁新用作废 bundleKey2
+  const revFuture = await api("POST", "/api/gnoth/v1/admin/keys/revoke", {
+    codes: [bundleKey2],
+    revokeEntitlements: false,
+    reason: "渠道泄露未用码",
+  }, { cookie: adminCookie });
+  assert.equal(revFuture.status, 200);
+  assert.equal(revFuture.json.revokedKeysCount, 1);
+  assert.equal(revFuture.json.revokedEntitlementsCount, 0);
+  const tryRevoked = await api("POST", "/api/gnoth/v1/keys/redeem", { code: bundleKey2 }, { cookie: u4.cookie });
+  assert.equal(tryRevoked.status, 410);
+  assert.equal(tryRevoked.json.errorCode, "KEY_REVOKED");
+
+  // 追溯作废 bundleKey1：收回 gamer3 通过该激活码获得的本体与 DLC，但不影响 gamer1 付费购买的本体！
+  const revRetro = await api("POST", "/api/gnoth/v1/admin/keys/revoke", {
+    codes: bundleKey1,
+    revokeEntitlements: true,
+    reason: "欺诈退单追溯收回",
+  }, { cookie: adminCookie });
+  assert.equal(revRetro.status, 200);
+  assert.equal(revRetro.json.revokedKeysCount, 1);
+  assert.equal(revRetro.json.revokedEntitlementsCount, 2);
+
+  const lib3After = await api("GET", "/api/gnoth/v1/library", undefined, { cookie: u3.cookie });
+  assert.equal(lib3After.json.library.some((x) => x.id === paidAppId), false, "gamer3 通过作废码获得的本体应被收回");
+  assert.equal(lib3After.json.library.some((x) => x.id === dlcAppId), false, "gamer3 通过作废码获得的 DLC 应被收回");
+  const lib1After = await api("GET", "/api/gnoth/v1/library", undefined, { bearer: playerToken });
+  assert.equal(lib1After.json.library.some((x) => x.id === paidAppId), true, "gamer1 付费购买的正版不受影响");
+
+  // 管理员总览接口包含批次列表与统计
+  const admKeys = await api("GET", "/api/gnoth/v1/admin/keys", undefined, { cookie: adminCookie });
+  assert.equal(admKeys.status, 200);
+  assert.ok(admKeys.json.stats.cdkeysTotal >= 5);
+  assert.ok(admKeys.json.batches.length >= 3);
+
+  // G. 持久化防爆破锁定：连续输入 10 次合法校验位但不存在的激活码 -> 第 11 次触发 429 RATE_LOCKED
+  for (let i = 0; i < 10; i++) {
+    const fake = generateStandardCdKey();
+    const miss = await api("POST", "/api/gnoth/v1/keys/preview", { code: fake }, { cookie: u4.cookie });
+    assert.equal(miss.status, 404);
+  }
+  const locked = await api("POST", "/api/gnoth/v1/keys/preview", { code: generateStandardCdKey() }, { cookie: u4.cookie });
+  assert.equal(locked.status, 429);
+  assert.equal(locked.json.errorCode, "RATE_LOCKED");
+  assert.ok(locked.json.retryAfterSeconds > 0);
 });

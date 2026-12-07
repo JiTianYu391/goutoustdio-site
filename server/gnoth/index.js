@@ -4,6 +4,7 @@ import { base } from "../util.js";
 import { GNOTH_OFFICIAL_CLIENT_ID, SCOPES, ensureOfficialGnothClient } from "../oauth.js";
 import { gnothAuthMiddleware, gnothCors } from "./auth.js";
 import { createStoreRouter } from "./store.js";
+import { createKeysRouter, KEY_ALPHABET } from "./keys.js";
 import { createDepotRouter } from "./depot.js";
 import { createPlayerRouter } from "./player.js";
 import { createSocialRouter } from "./social.js";
@@ -33,6 +34,7 @@ v1.get("/ping", (req, res) => {
 });
 
 v1.use(createStoreRouter());
+v1.use(createKeysRouter());
 v1.use(createDepotRouter());
 v1.use(createPlayerRouter());
 v1.use(createSocialRouter());
@@ -75,6 +77,15 @@ export function gnothDiscoveryHandler(req, res) {
       max_file_bytes: 10 * 1024 * 1024,
       max_app_quota_bytes: 50 * 1024 * 1024,
       optimistic_locking: true,
+    },
+    cdkeys: {
+      format: "XXXX-XXXX-XXXX-XXXX",
+      alphabet: KEY_ALPHABET,
+      check_digit: "luhn-mod-32",
+      supports_preview: true,
+      key_types: ["standard", "beta_override", "promo", "dev_comp"],
+      web_redeem_url: `${origin}/gnoth/redeem`,
+      deep_link_redeem: "gnoth://redeem/{code}",
     },
     platforms_supported: ["windows", "linux", "macos", "android", "universal"],
     deep_link_scheme: "gnoth://",

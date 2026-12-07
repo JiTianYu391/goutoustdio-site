@@ -94,6 +94,18 @@
   background-image: none;
   padding-right: .55rem;
 }
+.ui input[type="number"] {
+  width: 100%;
+  font: inherit;
+  font-size: var(--pg-text-sm);
+  color: var(--pg-fg-1);
+  background: var(--ui-input-bg);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-r);
+  padding: .4rem .75rem;
+  min-height: 2rem;
+  transition: border-color .12s, box-shadow .12s;
+}
 
 .gnoth-card {
   padding: 1.1rem 1.2rem;
@@ -271,16 +283,140 @@
   align-items: start;
 }
 
-.gnoth-modal { width: min(100% - 1.5rem, 44rem); }
+.gnoth-modal { width: min(100% - 1.5rem, 48rem); }
 .gnoth-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .75rem;
 }
 
+/* CD-Key 兑换中心与批次治理 */
+.gnoth-account-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+  padding: .65rem .9rem;
+  border-radius: var(--ui-r);
+  background: color-mix(in srgb, var(--pg-accent) 9%, var(--pg-bg-sunken));
+  border: 1px solid color-mix(in srgb, var(--pg-accent) 28%, var(--ui-border));
+  font-size: var(--pg-text-xs);
+  color: var(--pg-fg-2);
+}
+.gnoth-account-pill strong { color: var(--pg-fg-1); }
+
+.gnoth-key-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: .6rem;
+  flex-wrap: wrap;
+}
+.gnoth-key-input {
+  flex: 1 1 18rem;
+  font-family: var(--pg-font-mono);
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  padding: .65rem .9rem !important;
+}
+.gnoth-key-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+  font-size: var(--pg-text-xs);
+}
+
+.gnoth-preview-card {
+  display: grid;
+  gap: .9rem;
+  padding: 1rem 1.1rem;
+  border-radius: var(--pg-radius-lg);
+  background: var(--pg-bg-sunken);
+  border: 1px solid var(--ui-border);
+}
+.gnoth-preview-card.is-ready {
+  border-color: color-mix(in srgb, var(--ui-success) 45%, var(--ui-border));
+}
+.gnoth-preview-card.is-blocked {
+  border-color: color-mix(in srgb, var(--ui-danger) 45%, var(--ui-border));
+}
+.gnoth-preview-head {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: .95rem;
+  align-items: center;
+}
+.gnoth-preview-thumb {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  border-radius: var(--ui-r);
+  overflow: hidden;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pg-accent) 26%, var(--pg-bg-raised)), var(--pg-bg-raised));
+  display: grid;
+  place-items: center;
+}
+.gnoth-preview-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.gnoth-redeem-ok {
+  display: grid;
+  gap: .85rem;
+  padding: 1.1rem 1.2rem;
+  border-radius: var(--pg-radius-lg);
+  background: color-mix(in srgb, var(--ui-success) 9%, var(--pg-bg-raised));
+  border: 1px solid color-mix(in srgb, var(--ui-success) 42%, var(--ui-border));
+}
+
+.gnoth-key-progress {
+  height: .38rem;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--pg-bg-raised);
+  border: 1px solid var(--ui-border);
+  overflow: hidden;
+}
+.gnoth-key-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--pg-accent);
+  border-radius: 999px;
+}
+
+.gnoth-key-export {
+  display: grid;
+  gap: .5rem;
+  padding: .75rem .85rem;
+  border-radius: var(--ui-r);
+  background: color-mix(in srgb, var(--ui-success) 8%, var(--pg-bg-raised));
+  border: 1px solid color-mix(in srgb, var(--ui-success) 35%, var(--ui-border));
+}
+.gnoth-key-export textarea {
+  font-family: var(--pg-font-mono);
+  font-size: .78rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.gnoth-details {
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-r);
+  padding: .55rem .75rem;
+  background: var(--pg-bg-raised);
+}
+.gnoth-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: var(--pg-text-xs);
+  color: var(--pg-fg-1);
+}
+.gnoth-details[open] summary { margin-bottom: .65rem; }
+
 @media (max-width: 58rem) {
   .gnoth-shell { grid-template-columns: minmax(0, 1fr); }
   .gnoth-sidebar { position: static; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
   .gnoth-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .gnoth-split, .gnoth-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .gnoth-split, .gnoth-form-grid, .gnoth-preview-head { grid-template-columns: minmax(0, 1fr); }
 }

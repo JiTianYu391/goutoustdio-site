@@ -1,7 +1,6 @@
 // Gnoth 商店目录、库与所有权、Session Ticket、SpacePay 购游订单、CD-Key、开发者发布与管理员审核路由
 import crypto from "node:crypto";
 import express, { Router } from "express";
-import rateLimit from "express-rate-limit";
 import { db } from "../db.js";
 import { GNOTH_OFFICIAL_CLIENT_ID, getClient } from "../oauth.js";
 import { getUser, str } from "../util.js";
@@ -13,27 +12,9 @@ import {
   signSessionTicket, verifyAppSecret, verifySessionTicket,
 } from "./auth.js";
 import { getOnlineStats } from "./presence.js";
+import { getKeyStats } from "./keys.js";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/;
-const KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-const keyRedeemLimit = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: "激活码尝试过于频繁，请稍后再试" },
-});
-
-function formatCdKey() {
-  const seg = () => {
-    let s = "";
-    for (let i = 0; i < 4; i++) s += KEY_ALPHABET[crypto.randomInt(KEY_ALPHABET.length)];
-    return s;
-  };
-  return `GNOTH-${seg()}-${seg()}-${seg()}`;
-}
-const normalizeCdKey = (raw) => str(raw).toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 function verifySpacePayWebhook(rawBody, header, secret, tolerance = 300) {
   if (!secret || !header) return false;
@@ -433,39 +414,6 @@ export function createStoreRouter() {
     res.json({ ok: true });
   });
 
-  // ================= CD-Key 激活码兑换 =================
-  r.post("/keys/redeem", keyRedeemLimit, requireGnothUser("gnoth.library"), (req, res) => {
-    const norm = normalizeCdKey(req.body?.code || req.body?.key);
-    if (norm.length < 12) return res.status(400).json({ error: "激活码格式不正确" });
-    const row = db.prepare("SELECT * FROM gnoth_cdkeys WHERE code_hash=?").get(sha256(norm));
-    if (!row) return res.status(404).json({ error: "激活码无效，请检查拼写" });
-    if (row.redeemed_at) return res.status(409).json({ error: "该激活码已被使用" });
-
-    const app = db.prepare("SELECT * FROM gnoth_apps WHERE id=?").get(row.app_id);
-    if (!app) return res.status(404).json({ error: "关联应用已不存在" });
-    const uid = req.gnothAuth.user.id;
-    if (getActiveEntitlement(uid, app.id)) {
-      return res.status(409).json({ error: `你的游戏库中已拥有《${app.title}》，激活码未被消耗` });
-    }
-
-    const now = Date.now();
-    db.exec("BEGIN");
-    try {
-      const upd = db.prepare("UPDATE gnoth_cdkeys SET redeemed_by=?, redeemed_at=? WHERE id=? AND redeemed_at IS NULL")
-        .run(uid, now, row.id);
-      if (!upd.changes) {
-        db.exec("ROLLBACK");
-        return res.status(409).json({ error: "该激活码已被使用" });
-      }
-      grantEntitlement({ userId: uid, appId: app.id, source: "cdkey" });
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
-    }
-    res.json({ ok: true, app: appSummaryDto(app, { viewerId: uid }) });
-  });
-
   // ================= 开发者后台（Gnothworks Partner） =================
   r.get("/dev/apps", requireGnothUser(), (req, res) => {
     const u = req.gnothAuth.user;
@@ -596,54 +544,11 @@ export function createStoreRouter() {
     res.status(201).json({ ok: true, kind, url: saved.url });
   });
 
-  r.get("/dev/apps/:appId/keys", requireGnothUser(), requireAppManager, (req, res) => {
-    const rows = db.prepare(`
-      SELECT k.*, u.username AS redeemed_username
-      FROM gnoth_cdkeys k LEFT JOIN users u ON u.id = k.redeemed_by
-      WHERE k.app_id=? ORDER BY k.id DESC LIMIT 200
-    `).all(req.gnothApp.id);
-    res.json({
-      keys: rows.map((k) => ({
-        id: k.id,
-        hint: k.code_hint,
-        batchNote: k.batch_note,
-        redeemed: !!k.redeemed_at,
-        redeemedBy: k.redeemed_username || null,
-        redeemedAt: k.redeemed_at || null,
-        createdAt: k.created_at,
-      })),
-    });
-  });
-
-  r.post("/dev/apps/:appId/keys", requireGnothUser(), requireAppManager, (req, res) => {
-    const count = Math.max(1, Math.min(50, Math.trunc(Number(req.body?.count) || 5)));
-    const batchNote = str(req.body?.batchNote).trim().slice(0, 80);
-    const created = [];
-    const ts = Date.now();
-    const ins = db.prepare(`
-      INSERT INTO gnoth_cdkeys (app_id, code_hash, code_hint, batch_note, created_by, created_at)
-      VALUES (?,?,?,?,?,?)
-    `);
-    db.exec("BEGIN");
-    try {
-      for (let i = 0; i < count; i++) {
-        const plain = formatCdKey();
-        const hint = `${plain.slice(0, 10)}-****-${plain.slice(-4)}`;
-        ins.run(req.gnothApp.id, sha256(normalizeCdKey(plain)), hint, batchNote, req.gnothAuth.user.id, ts);
-        created.push(plain);
-      }
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
-    }
-    res.status(201).json({ ok: true, keys: created });
-  });
-
   // ================= 平台管理员运营与审核 =================
   r.get("/admin/overview", requireGnothUser(), requireGnothAdmin, (_req, res) => {
     const count = (sql, ...args) => db.prepare(sql).get(...args).c;
     const online = getOnlineStats();
+    const keyStats = getKeyStats();
     res.json({
       stats: {
         appsTotal: count("SELECT COUNT(*) c FROM gnoth_apps"),
@@ -654,6 +559,7 @@ export function createStoreRouter() {
         entitlementsTotal: count("SELECT COUNT(*) c FROM gnoth_entitlements WHERE revoked_at IS NULL"),
         ordersPaid: count("SELECT COUNT(*) c FROM gnoth_orders WHERE status='paid'"),
         cloudSavesTotal: count("SELECT COUNT(*) c FROM gnoth_cloud_saves"),
+        ...keyStats,
         ...online,
       },
       officialClient: getClient(GNOTH_OFFICIAL_CLIENT_ID),

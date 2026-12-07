@@ -70,9 +70,20 @@
           <tr><td><code>GET /api/gnoth/v1/library</code></td><td>当前玩家已拥有游戏库、游玩时长、成就进度与云存档数</td></tr>
           <tr><td><code>POST /api/gnoth/v1/apps/:appId/claim</code></td><td>免费游戏一键入库</td></tr>
           <tr><td><code>POST /api/gnoth/v1/orders</code></td><td>创建付费订单（支持 <code>Idempotency-Key</code> 幂等；配置 SpacePay 后返回 <code>checkout_url</code> 与 <code>qr_url</code>）</td></tr>
-          <tr><td><code>POST /api/gnoth/v1/keys/redeem</code></td><td>输入 <code>GNOTH-XXXX-XXXX-XXXX</code> 激活码兑换游戏或 DLC</td></tr>
+          <tr><td><code>POST /api/gnoth/v1/keys/preview</code></td><td>校验激活码校验位、状态、DLC 本体前置条件并返回预览卡片（不消耗激活码）</td></tr>
+          <tr><td><code>POST /api/gnoth/v1/keys/redeem</code></td><td>原子事务确认兑换 <code>XXXX-XXXX-XXXX-XXXX</code> 或活动公码，支持主游戏 + DLC 捆绑入库</td></tr>
+          <tr><td><code>GET /api/gnoth/v1/keys/history</code></td><td>查询当前账号的历史 CD-Key 激活凭证与状态</td></tr>
         </tbody>
       </table>
+
+      <h3 id="cdkey-spec">3.1 CD-Key 规范、校验位与开发者 / 管理员批次治理</h3>
+      <p>参照 Steamworks Keys &amp; Packages 与 GOG / Epic 成熟实践：标准激活码格式为 <code>XXXX-XXXX-XXXX-XXXX</code>，使用剔除 <code>0 / O / 1 / I</code> 的 32 字符防混淆字母表（<code>ABCDEFGHJKLMNPQRSTUVWXYZ23456789</code>），前 15 位为密码学随机数，第 16 位为 <b>Luhn mod-32 校验位</b>。客户端与网关可在查库前直接拦截 100% 单字拼写错误；服务端仅存 SHA-256 哈希，且内置账号/IP 持久化防爆破锁定。</p>
+      <ul>
+        <li><b>四种发行类型</b>：<code>standard</code>（正式发行码，仅游戏已上架可兑换）、<code>beta_override</code>（测试/媒体覆盖码，可提前激活未上架游戏）、<code>promo</code>（限时活动多人公码，支持自定义口令与 <code>maxUses</code>，每账号限领 1 次）、<code>dev_comp</code>（内部 QA 码）。</li>
+        <li><b>孤儿 DLC 保护</b>：兑换 DLC 码时若账号未拥有本体（且码未捆绑本体），返回 <code>409 DLC_MISSING_BASE_GAME</code> 与本体信息，绝不消耗激活码。</li>
+        <li><b>分享与客户端深链</b>：网页直达 <code>https://goutoustdio.top/gnoth/redeem?code=XXXX-XXXX-XXXX-XXXX</code>，原生客户端协议 <code>gnoth://redeem/&lt;code&gt;</code>。</li>
+        <li><b>开发者与管理员批次管理</b>：开发者可调用 <code>POST /dev/apps/:appId/keys</code> 签发批次、<code>.../keys/lookup</code> 客服单码排障与 <code>.../keys/revoke</code> 批量作废；平台管理员可通过 <code>GET/POST /admin/keys</code>、<code>/admin/keys/lookup</code> 与 <code>/admin/keys/revoke</code> 为全站任意应用新增、查询或作废 CD-Key（均支持可选 <code>revokeEntitlements: true</code> 追溯收回通过该码获取的库内权限，不影响已购正版）。</li>
+      </ul>
 
       <h2 id="depot">4. 版本分发：Wharf 分块增量与 Range 断点续传</h2>
       <p>支持两种分发模式：面向大型游戏的 <b>Wharf 风格内容寻址分块</b>（<code>gnoth-wharf-v1</code>，按 SHA-256 块去重与增量同步）以及面向小型独立游戏的 <b>单包直传 + HTTP Range 断点续传</b>（<code>gnoth-package-v1</code>）。</p>

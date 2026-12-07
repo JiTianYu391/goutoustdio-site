@@ -286,18 +286,66 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_gnoth_orders_user ON gnoth_orders(user_id, created_at DESC);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_gnoth_orders_idem ON gnoth_orders(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL AND idempotency_key <> '';
 
+  CREATE TABLE IF NOT EXISTS gnoth_cdkey_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    key_type TEXT NOT NULL DEFAULT 'standard',   -- standard | beta_override | promo | dev_comp
+    extra_app_ids_json TEXT NOT NULL DEFAULT '[]',
+    max_uses_per_key INTEGER NOT NULL DEFAULT 1,
+    total_count INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
+    status TEXT NOT NULL DEFAULT 'active',       -- active | revoked
+    revoked_at INTEGER,
+    revoke_reason TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_batches_app ON gnoth_cdkey_batches(app_id, id DESC);
+
   CREATE TABLE IF NOT EXISTS gnoth_cdkeys (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    batch_id INTEGER REFERENCES gnoth_cdkey_batches(id) ON DELETE SET NULL,
     code_hash TEXT NOT NULL UNIQUE,
     code_hint TEXT NOT NULL,
     batch_note TEXT NOT NULL DEFAULT '',
+    key_type TEXT NOT NULL DEFAULT 'standard',
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    revoke_reason TEXT NOT NULL DEFAULT '',
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     redeemed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     redeemed_at INTEGER,
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_gnoth_cdkeys_app ON gnoth_cdkeys(app_id, id DESC);
+
+  CREATE TABLE IF NOT EXISTS gnoth_cdkey_redemptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_id INTEGER NOT NULL REFERENCES gnoth_cdkeys(id) ON DELETE CASCADE,
+    batch_id INTEGER REFERENCES gnoth_cdkey_batches(id) ON DELETE SET NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id INTEGER NOT NULL REFERENCES gnoth_apps(id) ON DELETE CASCADE,
+    granted_app_ids_json TEXT NOT NULL DEFAULT '[]',
+    ip_hash TEXT NOT NULL DEFAULT '',
+    redeemed_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    UNIQUE(key_id, user_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_cdkey_red_user ON gnoth_cdkey_redemptions(user_id, redeemed_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_gnoth_cdkey_red_key ON gnoth_cdkey_redemptions(key_id);
+
+  CREATE TABLE IF NOT EXISTS gnoth_cdkey_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    ip_hash TEXT NOT NULL DEFAULT '',
+    attempted_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gnoth_cdkey_att_user ON gnoth_cdkey_attempts(user_id, attempted_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_gnoth_cdkey_att_ip ON gnoth_cdkey_attempts(ip_hash, attempted_at DESC);
 
   CREATE TABLE IF NOT EXISTS gnoth_cloud_saves (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -371,6 +419,19 @@ db.exec(`
     PRIMARY KEY (user_id, app_id)
   );
   CREATE INDEX IF NOT EXISTS idx_gnoth_reviews_app ON gnoth_reviews(app_id, updated_at DESC);
+`);
+
+// Gnoth CD-Key 升级列迁移（兼容旧表）
+add("gnoth_cdkeys", "batch_id", "INTEGER");
+add("gnoth_cdkeys", "key_type", "TEXT NOT NULL DEFAULT 'standard'");
+add("gnoth_cdkeys", "max_uses", "INTEGER NOT NULL DEFAULT 1");
+add("gnoth_cdkeys", "uses_count", "INTEGER NOT NULL DEFAULT 0");
+add("gnoth_cdkeys", "expires_at", "INTEGER");
+add("gnoth_cdkeys", "revoked_at", "INTEGER");
+add("gnoth_cdkeys", "revoke_reason", "TEXT NOT NULL DEFAULT ''");
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_gnoth_cdkeys_batch ON gnoth_cdkeys(batch_id, id DESC);
+  UPDATE gnoth_cdkeys SET uses_count = 1 WHERE redeemed_at IS NOT NULL AND uses_count = 0;
 `);
 
 // ---- 开放平台 v2：令牌家族（refresh 重放检测）、授权码回溯撤销、应用回调与 SpacePay 中继 ----

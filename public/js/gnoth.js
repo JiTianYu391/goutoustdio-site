@@ -6,12 +6,15 @@
   var root = document.getElementById("gnoth-root");
   var adminNav = document.getElementById("gnoth-admin-nav");
   var navBtns = Array.prototype.slice.call(document.querySelectorAll(".gnoth-nav-item[data-tab]"));
-  var VALID_TABS = ["store", "library", "social", "dev", "connect", "admin"];
+  var VALID_TABS = ["store", "library", "redeem", "social", "dev", "connect", "admin"];
+  var KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
   var state = {
     me: null,
     activeTab: "store",
     discovery: null,
+    devApps: [],
+    pendingRedeemCode: new URLSearchParams(location.search).get("code") || "",
     ws: null,
     wsPresence: null,
     wsFriends: [],
@@ -81,11 +84,123 @@
     });
   }
 
+  function fmtDateTime(ts) {
+    if (!ts) return "—";
+    try { return new Date(ts).toLocaleString("zh-CN", { hour12: false }); } catch (_e) { return String(ts); }
+  }
+  function keyStatusBadge(st) {
+    if (st === "redeemed") return badge("已兑完", "success");
+    if (st === "partial") return badge("部分已领", "accent");
+    if (st === "revoked") return badge("已作废", "danger");
+    if (st === "expired") return badge("已过期", "attention");
+    return badge("可用");
+  }
+  function luhnMod32CheckChar(payload15) {
+    var n = KEY_ALPHABET.length;
+    var factor = 2, sum = 0;
+    for (var i = payload15.length - 1; i >= 0; i--) {
+      var idx = KEY_ALPHABET.indexOf(payload15[i]);
+      if (idx < 0) return null;
+      var addend = factor * idx;
+      sum += Math.floor(addend / n) + (addend % n);
+      factor = factor === 2 ? 1 : 2;
+    }
+    return KEY_ALPHABET[(n - (sum % n)) % n];
+  }
+  function inspectKeyInput(raw) {
+    var text = String(raw || "").trim();
+    if (!text) return { state: "empty", text: "输入 XXXX-XXXX-XXXX-XXXX 标准激活码或活动口令" };
+    var m = /(?:^|[^A-Z0-9])([A-Z0-9]{4})[\s\-_]+([A-Z0-9]{4})[\s\-_]+([A-Z0-9]{4})[\s\-_]+([A-Z0-9]{4})(?:$|[^A-Z0-9])/i.exec(text);
+    var body = null;
+    if (m) {
+      body = (m[1] + m[2] + m[3] + m[4]).toUpperCase();
+    } else if (/^[A-Z0-9\s\-_]+$/i.test(text)) {
+      var compact = text.toUpperCase().replace(/[\s\-_]+/g, "");
+      if (compact.length === 16) body = compact;
+    }
+    if (body) {
+      var formatted = body.slice(0, 4) + "-" + body.slice(4, 8) + "-" + body.slice(8, 12) + "-" + body.slice(12, 16);
+      if (/[0O1I]/.test(body)) {
+        return { state: "error", formatted: formatted, text: "标准激活码不含易混淆字符 0、O、1、I，请检查拼写" };
+      }
+      var expected = luhnMod32CheckChar(body.slice(0, 15));
+      if (!expected || expected !== body[15]) {
+        return { state: "error", formatted: formatted, text: "校验位不匹配，请检查是否输错或漏输字符" };
+      }
+      return { state: "valid_std", formatted: formatted, text: "校验位通过 · 可立即验证预览" };
+    }
+    var norm = text.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (norm.length >= 4 && norm.length <= 32) {
+      return { state: "custom", formatted: text.toUpperCase(), text: "活动口令 / 自定义码模式" };
+    }
+    return { state: "typing", text: "标准格式：XXXX-XXXX-XXXX-XXXX（4 组 4 位，共 16 位）" };
+  }
+  function downloadCsv(filename, content) {
+    var blob = new Blob(["\uFEFF" + content], { type: "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  function buildOneTimeExportBox(res, labelPrefix) {
+    var plainText = res.keys.join("\n");
+    var ta = el("textarea", { rows: Math.min(8, Math.max(3, res.keys.length)), readonly: true, text: plainText });
+    ta.value = plainText;
+    return el("div", { class: "gnoth-key-export" },
+      el("div", { class: "gnoth-kv-row" },
+        el("strong", { text: (labelPrefix || "新签发批次") + " #" + res.batch.id + " · 共 " + res.keys.length + " 枚明文激活码（仅本次展示）" }),
+        el("div", { class: "row" },
+          el("button", { type: "button", class: "btn btn-sm btn-primary", text: "复制全部", onclick: function () { copyText(res.keys.join("\n"), "已复制 " + res.keys.length + " 枚激活码"); } }),
+          el("button", { type: "button", class: "btn btn-sm", text: "导出 CSV", onclick: function () { downloadCsv("gnoth-keys-batch-" + res.batch.id + ".csv", res.csv || res.keys.join("\n")); } }),
+        ),
+      ),
+      el("span", { class: "small muted", text: "系统数据库仅保存 SHA-256 哈希摘要，关闭此面板后无法再次查看明文，请立即保存。" }),
+      ta,
+    );
+  }
+  function renderLookupResult(host, d) {
+    host.textContent = "";
+    if (!d.found) {
+      host.append(el("span", { class: "small muted", text: "未找到匹配的激活码记录。" }));
+      return;
+    }
+    var k = d.key;
+    var box = el("div", { class: "gnoth-kv", style: "margin-top:.5rem" },
+      el("div", { class: "gnoth-kv-row" },
+        el("div", { class: "row" },
+          el("code", { text: k.hint }),
+          keyStatusBadge(k.status),
+          badge(k.keyTypeLabel),
+          d.app ? badge("#" + d.app.id + " " + d.app.title) : null,
+        ),
+        el("span", { class: "small muted", text: "已用 " + k.usesCount + " / " + k.maxUses + (k.batchName ? " · 批次：" + k.batchName : "") }),
+      ),
+      k.revoked ? el("div", { class: "small", style: "color:var(--ui-danger)", text: "作废原因：" + (k.revokeReason || "发行商作废") + "（" + fmtDateTime(k.revokedAt) + "）" }) : null,
+      k.expiresAt ? el("div", { class: "small muted", text: "有效期至：" + fmtDateTime(k.expiresAt) }) : null,
+    );
+    if (d.redemptions && d.redemptions.length) {
+      d.redemptions.forEach(function (rd) {
+        box.append(el("div", { class: "gnoth-kv-row small" },
+          el("span", { text: "兑换用户：@" + rd.username + (rd.displayName && rd.displayName !== rd.username ? "（" + rd.displayName + "）" : "") }),
+          el("span", { class: "muted", text: fmtDateTime(rd.redeemedAt) + (rd.revoked ? " · 已追溯收回权限" : "") }),
+        ));
+      });
+    } else {
+      box.append(el("span", { class: "small muted", text: "暂无兑换记录。" }));
+    }
+    host.append(box);
+  }
+
   function parseInitialTab() {
     var h = location.hash.replace(/^#/, "").trim();
     if (VALID_TABS.indexOf(h) !== -1) return h;
     var seg = location.pathname.replace(/^\/gnoth\/?/, "").split("/")[0];
     if (VALID_TABS.indexOf(seg) !== -1) return seg;
+    if (state.pendingRedeemCode) return "redeem";
     return "store";
   }
 
@@ -94,7 +209,8 @@
     if (tab === "admin" && (!state.me || state.me.role !== "admin")) tab = "store";
     state.activeTab = tab;
     navBtns.forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
-    history.replaceState(null, "", "/gnoth#" + tab);
+    var keepSearch = tab === "redeem" && state.pendingRedeemCode ? ("?code=" + encodeURIComponent(state.pendingRedeemCode)) : "";
+    history.replaceState(null, "", "/gnoth" + keepSearch + "#" + tab);
     renderActiveTab();
   }
   navBtns.forEach(function (b) {
@@ -103,11 +219,12 @@
 
   function requireLoginCard(title, desc) {
     root.textContent = "";
+    var nextUrl = "/gnoth" + (state.activeTab === "redeem" && state.pendingRedeemCode ? ("/redeem?code=" + encodeURIComponent(state.pendingRedeemCode)) : ("#" + state.activeTab));
     root.append(el("div", { class: "box" }, el("div", { class: "blankslate" },
       icon("shield"),
       el("h3", { text: title || "需要登录 GoutouStdio 账号" }),
-      el("p", { text: desc || "Gnoth 平台直接使用 GoutouStdio 统一账号体系。请先登录以管理游戏库、好友或发布游戏。" }),
-      el("a", { class: "btn btn-primary", href: "/login?next=" + encodeURIComponent("/gnoth#" + state.activeTab), text: "立即登录 →" }),
+      el("p", { text: desc || "Gnoth 平台直接使用 GoutouStdio 统一账号体系。请先登录以管理游戏库、兑换激活码、管理好友或发布游戏。" }),
+      el("a", { class: "btn btn-primary", href: "/login?next=" + encodeURIComponent(nextUrl), text: "立即登录 →" }),
     )));
   }
 
@@ -410,17 +527,16 @@
     if (!state.me) return requireLoginCard("登录查看你的 Gnoth 游戏库", "登录后可查看已购游戏、兑换 CD-Key、检查云存档与成就进度。");
     root.textContent = "";
 
-    var keyInp = el("input", { type: "text", placeholder: "输入激活码（如 GNOTH-XXXX-XXXX-XXXX）", style: "min-width:17rem" });
-    var redeemBtn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: "兑换激活码" });
     var listHost = el("div", { style: "display:grid;gap:.85rem" });
-
     root.append(
       el("div", { class: "gnoth-card" },
         el("div", { class: "gnoth-card-head" },
-          el("h3", { text: "激活产品（CD-Key）" }),
-          el("span", { class: "small muted", text: "兑换后自动同步至 Gnoth 原生客户端" }),
+          el("div", null,
+            el("h3", { text: "有游戏或 DLC 激活码（CD-Key）？" }),
+            el("p", { class: "small muted", style: "margin:.2rem 0 0", text: "支持 XXXX-XXXX-XXXX-XXXX 标准校验码、活动公码预览确认与历史激活凭证查询。" }),
+          ),
+          el("button", { type: "button", class: "btn btn-primary btn-sm", text: "前往激活码兑换 →", onclick: function () { switchTab("redeem"); } }),
         ),
-        el("div", { class: "row" }, keyInp, redeemBtn),
       ),
       listHost,
     );
@@ -432,8 +548,11 @@
           listHost.append(el("div", { class: "box" }, el("div", { class: "blankslate" },
             icon("layers"),
             el("h3", { text: "游戏库还是空的" }),
-            el("p", { text: "去商店领取免费游戏、购买作品或输入上方 CD-Key 激活入库。" }),
-            el("button", { type: "button", class: "btn btn-primary", text: "浏览商店", onclick: function () { switchTab("store"); } }),
+            el("p", { text: "去商店领取免费游戏、购买作品，或前往「激活码兑换」输入 CD-Key 激活入库。" }),
+            el("div", { class: "row", style: "justify-content:center" },
+              el("button", { type: "button", class: "btn btn-primary", text: "浏览商店", onclick: function () { switchTab("store"); } }),
+              el("button", { type: "button", class: "btn", text: "兑换 CD-Key", onclick: function () { switchTab("redeem"); } }),
+            ),
           )));
           return;
         }
@@ -460,18 +579,225 @@
       }).catch(fail);
     }
 
-    redeemBtn.addEventListener("click", function () {
-      var code = keyInp.value.trim();
-      if (!code) return GS.toast("请输入激活码");
-      var done = GS.busy(redeemBtn, "兑换中…");
-      GS.api("POST", "/api/gnoth/v1/keys/redeem", { code: code }).then(function (r) {
-        keyInp.value = "";
-        GS.toast("兑换成功！《" + r.app.title + "》已入库");
-        load();
-      }).catch(fail).finally(done);
+    load();
+  }
+
+  /* ---------- 2.5 CD-Key 激活码兑换中心（两步预览确认 + 历史记录） ---------- */
+  function renderRedeemTab() {
+    if (!state.me) {
+      return requireLoginCard("登录以兑换 Gnoth 激活码", "激活码一经兑换将永久绑定到当前登录的 GoutouStdio 账号，请确认登录正确账号。");
+    }
+    root.textContent = "";
+
+    var keyInp = el("input", {
+      type: "text",
+      class: "gnoth-key-input",
+      placeholder: "XXXX-XXXX-XXXX-XXXX 或活动口令",
+      autocomplete: "off",
+      spellcheck: "false",
+      value: state.pendingRedeemCode || "",
+    });
+    var checkBtn = el("button", { type: "button", class: "btn btn-primary", text: "验证并预览" });
+    var liveHint = el("span", { class: "small muted", text: "支持直接粘贴含激活码的整段文本，自动提取 XXXX-XXXX-XXXX-XXXX" });
+    var liveBadge = el("span");
+    var previewHost = el("div", { style: "display:grid;gap:.85rem" });
+    var historyHost = el("div", { style: "display:grid;gap:.45rem" });
+
+    function updateLiveStatus() {
+      var info = inspectKeyInput(keyInp.value);
+      liveBadge.textContent = "";
+      if (info.state === "valid_std") {
+        liveBadge.append(badge("校验位通过", "success"));
+        liveHint.textContent = info.text;
+        liveHint.style.color = "var(--ui-success)";
+      } else if (info.state === "error") {
+        liveBadge.append(badge("格式 / 校验错误", "danger"));
+        liveHint.textContent = info.text;
+        liveHint.style.color = "var(--ui-danger)";
+      } else if (info.state === "custom") {
+        liveBadge.append(badge("活动口令", "accent"));
+        liveHint.textContent = info.text;
+        liveHint.style.color = "";
+      } else {
+        liveHint.textContent = info.text;
+        liveHint.style.color = "";
+      }
+      return info;
+    }
+
+    keyInp.addEventListener("paste", function (ev) {
+      var pasted = (ev.clipboardData || window.clipboardData) && (ev.clipboardData || window.clipboardData).getData("text");
+      if (!pasted) return;
+      var m = /(?:^|[^A-Z0-9])([A-Z0-9]{4})[\s\-_]+([A-Z0-9]{4})[\s\-_]+([A-Z0-9]{4})[\s\-_]+([A-Z0-9]{4})(?:$|[^A-Z0-9])/i.exec(pasted);
+      if (m) {
+        ev.preventDefault();
+        keyInp.value = (m[1] + "-" + m[2] + "-" + m[3] + "-" + m[4]).toUpperCase();
+        updateLiveStatus();
+      }
+    });
+    keyInp.addEventListener("input", function () {
+      var raw = keyInp.value.toUpperCase();
+      var compact = raw.replace(/[^A-Z0-9]/g, "");
+      if (compact.length === 16 && /^[A-Z0-9\s\-_]+$/.test(raw)) {
+        keyInp.value = compact.slice(0, 4) + "-" + compact.slice(4, 8) + "-" + compact.slice(8, 12) + "-" + compact.slice(12, 16);
+      }
+      updateLiveStatus();
+    });
+    keyInp.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); runPreview(); }
     });
 
-    load();
+    function runPreview() {
+      var info = updateLiveStatus();
+      var code = (info.formatted || keyInp.value).trim();
+      if (!code) return GS.toast("请输入激活码");
+      if (info.state === "error") return GS.toast(info.text);
+      var done = GS.busy(checkBtn, "验证中…");
+      previewHost.textContent = "";
+      GS.api("POST", "/api/gnoth/v1/keys/preview", { code: code }).then(function (p) {
+        renderPreviewCard(code, p);
+      }).catch(function (err) {
+        previewHost.append(el("div", { class: "gnoth-preview-card is-blocked" },
+          el("strong", { style: "color:var(--ui-danger)", text: "无法验证该激活码" }),
+          el("span", { class: "small muted", text: err && err.message ? err.message : "请检查激活码拼写" }),
+        ));
+      }).finally(done);
+    }
+
+    function renderPreviewCard(code, p) {
+      previewHost.textContent = "";
+      var app = p.app;
+      var thumb = el("div", { class: "gnoth-preview-thumb" },
+        app && app.coverUrl
+          ? el("img", { src: app.coverUrl, alt: app.title })
+          : el("span", { class: "gnoth-cover-fallback", style: "font-size:1.1rem", text: (app ? app.title : "G").slice(0, 2).toUpperCase() }),
+      );
+      var itemsList = el("div", { style: "display:grid;gap:.35rem" },
+        (p.items || []).map(function (it) {
+          return el("div", { class: "gnoth-kv-row small" },
+            el("div", { class: "row" },
+              el("strong", { text: it.title }),
+              badge(it.appType === "dlc" ? "DLC 扩展" : it.appType === "tool" ? "工具" : "游戏本体"),
+            ),
+            it.alreadyOwned ? badge("已在库中 · 自动跳过", "attention") : badge("待入库", "success"),
+          );
+        }),
+      );
+
+      var actionsRow = el("div", { class: "row" });
+      if (p.canRedeem) {
+        var confirmBtn = el("button", { type: "button", class: "btn btn-primary", text: "确认兑换并绑定到 @" + p.account.username });
+        confirmBtn.addEventListener("click", function () {
+          var done = GS.busy(confirmBtn, "激活入库中…");
+          GS.api("POST", "/api/gnoth/v1/keys/redeem", { code: code }).then(function (r) {
+            state.pendingRedeemCode = "";
+            keyInp.value = "";
+            updateLiveStatus();
+            renderSuccessCard(r);
+            loadHistory();
+          }).catch(fail).finally(done);
+        });
+        actionsRow.append(
+          confirmBtn,
+          el("button", { type: "button", class: "btn", text: "取消", onclick: function () { previewHost.textContent = ""; } }),
+        );
+      } else {
+        if (p.blockingCode === "DLC_MISSING_BASE_GAME" && p.missingBaseApp) {
+          actionsRow.append(el("button", {
+            type: "button", class: "btn btn-primary btn-sm",
+            text: "查看主体游戏《" + p.missingBaseApp.title + "》",
+            onclick: function () { openAppDetailModal(p.missingBaseApp.id, function () { runPreview(); }); },
+          }));
+        }
+        actionsRow.append(el("button", { type: "button", class: "btn btn-sm", text: "重新输入", onclick: function () { previewHost.textContent = ""; keyInp.focus(); } }));
+      }
+
+      previewHost.append(el("div", { class: "gnoth-preview-card " + (p.canRedeem ? "is-ready" : "is-blocked") },
+        el("div", { class: "gnoth-preview-head" },
+          thumb,
+          el("div", { style: "display:grid;gap:.35rem" },
+            el("div", { class: "row" },
+              el("strong", { style: "font-size:1.05rem", text: app ? app.title : "未知应用" }),
+              badge(p.key.keyTypeLabel, p.key.keyType === "beta_override" ? "accent" : ""),
+              p.key.maxUses > 1 ? badge("剩余名额 " + p.key.remainingUses + " / " + p.key.maxUses) : null,
+            ),
+            el("div", { class: "small muted", text: "密钥摘要：" + p.key.hint + (p.key.batchName ? " · 来源：" + p.key.batchName : "") + (p.key.expiresAt ? " · 有效期至 " + fmtDateTime(p.key.expiresAt) : "") }),
+          ),
+        ),
+        itemsList,
+        !p.canRedeem ? el("div", { class: "small", style: "color:var(--ui-danger);font-weight:500", text: p.blockingReason }) : null,
+        actionsRow,
+      ));
+    }
+
+    function renderSuccessCard(r) {
+      previewHost.textContent = "";
+      var names = (r.grantedApps || [r.app]).map(function (a) { return "《" + a.title + "》"; }).join("、");
+      previewHost.append(el("div", { class: "gnoth-redeem-ok" },
+        el("div", { class: "row" },
+          icon("check"),
+          el("strong", { style: "font-size:1.02rem", text: "兑换成功！" + names + " 已加入你的 Gnoth 游戏库" }),
+        ),
+        el("div", { class: "small muted", text: "凭证编号 #" + r.redemptionId + " · 已自动同步至你的 Gnoth 原生客户端与云端权益。" }),
+        el("div", { class: "row" },
+          el("a", { class: "btn btn-primary btn-sm", href: r.deepLinks.install, text: "在 Gnoth 中立即安装" }),
+          el("button", { type: "button", class: "btn btn-sm", text: "查看我的游戏库", onclick: function () { switchTab("library"); } }),
+          el("button", { type: "button", class: "btn btn-sm", text: "继续兑换下一个", onclick: function () { previewHost.textContent = ""; keyInp.focus(); } }),
+        ),
+      ));
+    }
+
+    function loadHistory() {
+      GS.api("GET", "/api/gnoth/v1/keys/history").then(function (d) {
+        historyHost.textContent = "";
+        if (!d.history.length) {
+          historyHost.append(el("span", { class: "small muted", text: "暂无 CD-Key 激活记录。" }));
+          return;
+        }
+        d.history.forEach(function (h) {
+          var names = (h.grantedApps && h.grantedApps.length ? h.grantedApps : (h.app ? [h.app] : []))
+            .map(function (a) { return "《" + a.title + "》"; }).join("、") || "已删除应用";
+          historyHost.append(el("div", { class: "gnoth-kv-row" },
+            el("div", { class: "row" },
+              el("code", { text: h.hint }),
+              el("strong", { text: names }),
+              badge(h.keyTypeLabel),
+              h.revoked ? badge("已收回", "danger") : badge("有效", "success"),
+            ),
+            el("span", { class: "small muted", text: fmtDateTime(h.redeemedAt) }),
+          ));
+        });
+      }).catch(fail);
+    }
+
+    checkBtn.addEventListener("click", runPreview);
+
+    root.append(
+      el("div", { class: "gnoth-card" },
+        el("div", { class: "gnoth-card-head" },
+          el("h2", { text: "CD-Key 游戏激活与兑换" }),
+          el("span", { class: "small muted", text: "预览确认后再绑定，未拥有 DLC 本体或已拥有游戏均不消耗激活码" }),
+        ),
+        el("div", { class: "gnoth-account-pill" },
+          el("span", null, "当前兑换目标账号：", el("strong", { text: "@" + state.me.username }), "（激活后永久绑定此账号）"),
+          el("a", { class: "small", href: "/login?next=" + encodeURIComponent("/gnoth/redeem"), text: "切换账号" }),
+        ),
+        el("div", { class: "gnoth-key-input-row" }, keyInp, checkBtn),
+        el("div", { class: "gnoth-key-hint-row" }, liveHint, liveBadge),
+        previewHost,
+      ),
+      el("div", { class: "gnoth-card" },
+        el("div", { class: "gnoth-card-head" },
+          el("h3", { text: "我的激活码兑换记录" }),
+          el("span", { class: "small muted", text: "仅展示脱敏摘要与入库凭证" }),
+        ),
+        el("div", { class: "gnoth-kv" }, historyHost),
+      ),
+    );
+
+    updateLiveStatus();
+    loadHistory();
+    if (state.pendingRedeemCode) runPreview();
   }
 
   function openPlayerServicesModal(item) {
@@ -654,6 +980,7 @@
 
     function load() {
       GS.api("GET", "/api/gnoth/v1/dev/apps").then(function (d) {
+        state.devApps = d.apps || [];
         listHost.textContent = "";
         if (!d.apps.length) {
           listHost.append(el("div", { class: "box" }, el("div", { class: "blankslate" },
@@ -839,36 +1166,216 @@
       buildsHost,
     ));
 
-    // C. CD-Key 批量生成
-    var keyCountI = el("input", { type: "number", min: "1", max: "50", value: "5", style: "width:5.5rem" });
-    var genKeyBtn = el("button", { type: "button", class: "btn btn-sm", text: "生成 CD-Key" });
+    // C. CD-Key 批次发行、查询与批量作废（Steamworks 风格）
+    var batchNameI = el("input", { placeholder: "批次名称 / 渠道备注（如 媒体评测 / 首发众筹）" });
+    var keyTypeSel = el("select", null, [
+      el("option", { value: "standard", text: "正式发行码（仅已上架可兑换）" }),
+      el("option", { value: "beta_override", text: "测试 / 媒体覆盖码（可未上架提前激活）" }),
+      el("option", { value: "promo", text: "活动公码 / 多人码（支持自定义口令与多次领）" }),
+      el("option", { value: "dev_comp", text: "开发者内部 / QA 码" }),
+    ]);
+    var keyCountI = el("input", { type: "number", min: "1", max: "200", value: "5", placeholder: "生成数量 (1-200)" });
+    var expDaysI = el("input", { type: "number", min: "1", max: "3650", placeholder: "有效天数（留空永不过期）" });
+    var customCodeI = el("input", { placeholder: "可选自定义口令（如 STAR-2026，避开 16 位）" });
+    var maxUsesI = el("input", { type: "number", min: "1", max: "10000", value: "50", placeholder: "每码可用次数" });
+    var promoRow = el("div", { class: "gnoth-form-grid", hidden: true }, customCodeI, maxUsesI);
+    keyTypeSel.addEventListener("change", function () {
+      promoRow.hidden = keyTypeSel.value !== "promo";
+      keyCountI.disabled = keyTypeSel.value === "promo" && Boolean(customCodeI.value.trim());
+    });
+    customCodeI.addEventListener("input", function () {
+      keyCountI.disabled = keyTypeSel.value === "promo" && Boolean(customCodeI.value.trim());
+    });
+
+    // 可选捆绑同开发者名下其他 DLC / 应用
+    var siblingApps = (state.devApps || []).filter(function (x) { return x.id !== app.id; });
+    var bundleChecks = [];
+    var bundleWrap = null;
+    if (siblingApps.length) {
+      bundleWrap = el("div", { class: "row small", style: "flex-wrap:wrap;gap:.6rem" },
+        el("span", { class: "muted", text: "可选捆绑附加作品：" }),
+      );
+      siblingApps.slice(0, 8).forEach(function (sub) {
+        var cb = el("input", { type: "checkbox", value: String(sub.id) });
+        bundleChecks.push(cb);
+        bundleWrap.append(el("label", { class: "row", style: "gap:.25rem;cursor:pointer" }, cb, "#" + sub.id + " " + sub.title));
+      });
+    }
+
+    var genKeyBtn = el("button", { type: "button", class: "btn btn-sm btn-primary", text: "签发 CD-Key 批次" });
+    var keyExportHost = el("div");
+    var keySummaryHost = el("div", { class: "row", style: "flex-wrap:wrap" });
+    var batchesHost = el("div", { style: "display:grid;gap:.45rem" });
+    var statusFilterSel = el("select", null, [
+      el("option", { value: "", text: "全部状态" }),
+      el("option", { value: "unused", text: "可用" }),
+      el("option", { value: "redeemed", text: "已兑完" }),
+      el("option", { value: "revoked", text: "已作废" }),
+      el("option", { value: "expired", text: "已过期" }),
+    ]);
     var keysHost = el("div", { style: "display:grid;gap:.35rem" });
+
     function loadKeys() {
-      GS.api("GET", "/api/gnoth/v1/dev/apps/" + app.id + "/keys").then(function (d) {
+      var qs = statusFilterSel.value ? ("?status=" + encodeURIComponent(statusFilterSel.value)) : "";
+      GS.api("GET", "/api/gnoth/v1/dev/apps/" + app.id + "/keys" + qs).then(function (d) {
+        keySummaryHost.textContent = "";
+        var s = d.summary || {};
+        keySummaryHost.append(
+          badge("总发放 " + (s.total || 0)),
+          badge("可用 " + (s.unused || 0), "accent"),
+          badge("已兑完 " + (s.redeemed || 0), "success"),
+          badge("累计兑换 " + (s.totalRedemptions || 0)),
+          s.revoked ? badge("已作废 " + s.revoked, "danger") : null,
+        );
+
+        batchesHost.textContent = "";
+        (d.batches || []).slice(0, 8).forEach(function (b) {
+          var pct = b.capacityTotal > 0 ? Math.min(100, Math.round((b.usesTotal / b.capacityTotal) * 100)) : 0;
+          var revokeActs = b.status === "active" ? el("div", { class: "row" },
+            el("button", {
+              type: "button", class: "btn btn-sm", text: "作废（仅禁新用）",
+              onclick: function () {
+                var reason = window.prompt("作废批次 #" + b.id + " 的原因（已激活玩家保留游戏）：", "停止发放");
+                if (reason === null) return;
+                GS.api("POST", "/api/gnoth/v1/dev/apps/" + app.id + "/keys/revoke", { batchId: b.id, revokeEntitlements: false, reason: reason }).then(function (r) {
+                  GS.toast("已作废 " + r.revokedKeysCount + " 枚未用激活码");
+                  loadKeys();
+                }).catch(fail);
+              },
+            }),
+            el("button", {
+              type: "button", class: "btn btn-sm btn-danger", text: "追溯收回权限",
+              onclick: function () {
+                var reason = window.prompt("追溯作废批次 #" + b.id + "（同时收回通过本批激活码获得的库内权限，不影响正版购买）：", "内测结束 / 渠道泄露");
+                if (reason === null) return;
+                GS.api("POST", "/api/gnoth/v1/dev/apps/" + app.id + "/keys/revoke", { batchId: b.id, revokeEntitlements: true, reason: reason }).then(function (r) {
+                  GS.toast("已作废 " + r.revokedKeysCount + " 枚激活码，收回 " + r.revokedEntitlementsCount + " 项库权限");
+                  loadKeys();
+                }).catch(fail);
+              },
+            }),
+          ) : badge("批次已作废" + (b.revokeReason ? "：" + b.revokeReason : ""), "danger");
+
+          batchesHost.append(el("div", { class: "gnoth-kv", style: "background:var(--pg-bg-raised)" },
+            el("div", { class: "gnoth-kv-row" },
+              el("div", { class: "row" },
+                el("strong", { text: "#" + b.id + " " + b.name }),
+                badge(b.keyTypeLabel),
+                b.expired ? badge("已过期", "attention") : null,
+                b.extraApps && b.extraApps.length ? badge("捆绑 +" + b.extraApps.length) : null,
+              ),
+              revokeActs,
+            ),
+            el("div", { class: "gnoth-key-progress" }, el("span", { style: "width:" + pct + "%" })),
+            el("div", { class: "gnoth-kv-row small muted" },
+              el("span", { text: "兑换进度：" + b.usesTotal + " / " + b.capacityTotal + "（共 " + b.totalCount + " 枚）" }),
+              el("span", { text: b.expiresAt ? ("有效期至 " + fmtDateTime(b.expiresAt)) : "永久有效" }),
+            ),
+          ));
+        });
+
         keysHost.textContent = "";
         if (!d.keys.length) {
-          keysHost.append(el("span", { class: "small muted", text: "暂未生成激活码。" }));
+          keysHost.append(el("span", { class: "small muted", text: "当前筛选条件下暂无激活码记录。" }));
           return;
         }
-        d.keys.slice(0, 10).forEach(function (k) {
+        d.keys.slice(0, 15).forEach(function (k) {
           keysHost.append(el("div", { class: "gnoth-kv-row" },
-            el("code", { text: k.hint }),
-            badge(k.redeemed ? "已兑换 @" + k.redeemedBy : "未兑换", k.redeemed ? "success" : ""),
+            el("div", { class: "row" },
+              el("code", { text: k.hint }),
+              badge(k.keyTypeLabel),
+              k.batchName ? el("span", { class: "small muted", text: k.batchName }) : null,
+            ),
+            el("div", { class: "row" },
+              k.maxUses > 1 ? el("span", { class: "small muted", text: k.usesCount + "/" + k.maxUses }) : null,
+              k.redeemedBy ? el("span", { class: "small muted", text: "@" + k.redeemedBy }) : null,
+              keyStatusBadge(k.status),
+            ),
           ));
         });
       }).catch(fail);
     }
+
+    statusFilterSel.addEventListener("change", loadKeys);
     genKeyBtn.addEventListener("click", function () {
-      var done = GS.busy(genKeyBtn, "生成中…");
-      GS.api("POST", "/api/gnoth/v1/dev/apps/" + app.id + "/keys", { count: Number(keyCountI.value) || 5 }).then(function (r) {
-        copyText(r.keys.join("\n"), "已生成 " + r.keys.length + " 个 CD-Key 并复制到剪贴板");
+      var payload = {
+        batchName: batchNameI.value.trim(),
+        keyType: keyTypeSel.value,
+        count: Number(keyCountI.value) || 5,
+      };
+      if (expDaysI.value.trim()) payload.expiresInDays = Number(expDaysI.value);
+      if (keyTypeSel.value === "promo") {
+        if (customCodeI.value.trim()) payload.customCode = customCodeI.value.trim();
+        payload.maxUses = Number(maxUsesI.value) || 50;
+      }
+      var extraIds = bundleChecks.filter(function (c) { return c.checked; }).map(function (c) { return Number(c.value); });
+      if (extraIds.length) payload.extraAppIds = extraIds;
+
+      var done = GS.busy(genKeyBtn, "签发中…");
+      GS.api("POST", "/api/gnoth/v1/dev/apps/" + app.id + "/keys", payload).then(function (r) {
+        keyExportHost.textContent = "";
+        keyExportHost.append(buildOneTimeExportBox(r, app.title));
+        customCodeI.value = "";
+        GS.toast("已生成 " + r.keys.length + " 枚 CD-Key（格式 XXXX-XXXX-XXXX-XXXX）");
         loadKeys();
       }).catch(fail).finally(done);
     });
+
+    // 客服单码排障 + 按原码批量作废
+    var lookupI = el("input", { placeholder: "粘贴原码（XXXX-XXXX-XXXX-XXXX）查询兑换人/状态" });
+    var lookupBtn = el("button", { type: "button", class: "btn btn-sm", text: "查询状态" });
+    var lookupOut = el("div");
+    lookupBtn.addEventListener("click", function () {
+      if (!lookupI.value.trim()) return GS.toast("请输入待查询的激活码");
+      GS.api("POST", "/api/gnoth/v1/dev/apps/" + app.id + "/keys/lookup", { code: lookupI.value.trim() })
+        .then(function (d) { renderLookupResult(lookupOut, d); }).catch(fail);
+    });
+
+    var banTa = el("textarea", { rows: 3, placeholder: "每行粘贴一个待作废的 CD-Key（与 Steamworks 批量作废一致）" });
+    var banReasonI = el("input", { placeholder: "作废原因（如 渠道泄露 / 退单欺诈）" });
+    var banRetroCb = el("input", { type: "checkbox" });
+    var banBtn = el("button", { type: "button", class: "btn btn-sm btn-danger", text: "批量作废以上密钥" });
+    banBtn.addEventListener("click", function () {
+      if (!banTa.value.trim()) return GS.toast("请粘贴至少一个激活码");
+      var done = GS.busy(banBtn, "作废中…");
+      GS.api("POST", "/api/gnoth/v1/dev/apps/" + app.id + "/keys/revoke", {
+        codes: banTa.value,
+        reason: banReasonI.value.trim() || "批量作废",
+        revokeEntitlements: banRetroCb.checked,
+      }).then(function (r) {
+        banTa.value = "";
+        GS.toast("作废 " + r.revokedKeysCount + " 枚密钥" + (r.revokedEntitlementsCount ? "，收回 " + r.revokedEntitlementsCount + " 项权限" : "") + (r.unmatchedCodesCount ? "（" + r.unmatchedCodesCount + " 条未匹配）" : ""));
+        loadKeys();
+      }).catch(fail).finally(done);
+    });
+
     body.append(el("div", { class: "gnoth-kv" },
       el("div", { class: "gnoth-kv-row" },
-        el("strong", { text: "CD-Key 激活码管理" }),
-        el("div", { class: "row" }, keyCountI, genKeyBtn),
+        el("strong", { text: "CD-Key 批次与密钥治理（XXXX-XXXX-XXXX-XXXX · Luhn mod-32）" }),
+        keySummaryHost,
+      ),
+      el("div", { class: "gnoth-form-grid" }, batchNameI, keyTypeSel, keyCountI, expDaysI),
+      promoRow,
+      bundleWrap,
+      el("div", { class: "row" }, genKeyBtn),
+      keyExportHost,
+      batchesHost,
+      el("details", { class: "gnoth-details" },
+        el("summary", { text: "客服工具：单码状态查询 & 按原码列表批量作废" }),
+        el("div", { style: "display:grid;gap:.65rem" },
+          el("div", { class: "row" }, el("div", { class: "grow" }, lookupI), lookupBtn),
+          lookupOut,
+          banTa,
+          el("div", { class: "row" },
+            el("div", { class: "grow" }, banReasonI),
+            el("label", { class: "row small", style: "gap:.3rem;cursor:pointer" }, banRetroCb, "追溯收回已兑换权限"),
+            banBtn,
+          ),
+        ),
+      ),
+      el("div", { class: "gnoth-kv-row" },
+        el("span", { class: "small muted", text: "最近密钥明细（脱敏）" }),
+        statusFilterSel,
       ),
       keysHost,
     ));
@@ -991,22 +1498,152 @@
     if (!state.me || state.me.role !== "admin") return switchTab("store");
     root.textContent = "";
     var host = el("div", { style: "display:grid;gap:1rem" });
+    var lastAdminKeyExport = null;
     root.append(host);
 
     function load() {
       Promise.all([
         GS.api("GET", "/api/gnoth/v1/admin/overview"),
         GS.api("GET", "/api/gnoth/v1/admin/apps"),
+        GS.api("GET", "/api/gnoth/v1/admin/keys"),
       ]).then(function (res) {
         host.textContent = "";
         var st = res[0].stats;
         var apps = res[1].apps;
+        var adminKeys = res[2];
+        state.devApps = apps;
 
         host.append(el("div", { class: "gnoth-kpi-grid" },
           kpiCard("已上架 / 总应用", st.appsPublished + " / " + st.appsTotal),
           kpiCard("待审核应用", String(st.appsPending)),
-          kpiCard("构建 / 去重分块", st.buildsTotal + " / " + st.chunksTotal),
+          kpiCard("CD-Key 发放 / 已兑换", (st.cdkeysTotal || 0) + " / " + (st.cdkeysRedeemed || 0)),
           kpiCard("实时在线 / 游戏中", st.onlineUsers + " / " + st.inGameUsers),
+        ));
+
+        // 管理员全站 CD-Key 发行台（支持任意应用新增、全站查询与批量作废）
+        var admAppSel = el("select", null,
+          apps.length
+            ? apps.map(function (a) { return el("option", { value: String(a.id), text: "#" + a.id + " " + a.title + " (" + a.status + ")" }); })
+            : [el("option", { value: "", text: "暂无应用（请先创建游戏）" })],
+        );
+        var admTypeSel = el("select", null, [
+          el("option", { value: "standard", text: "正式发行码（需已上架）" }),
+          el("option", { value: "beta_override", text: "测试 / 媒体覆盖码（可未上架激活）" }),
+          el("option", { value: "promo", text: "活动公码 / 多人码" }),
+          el("option", { value: "dev_comp", text: "官方 / 内部赠码" }),
+        ]);
+        var admBatchI = el("input", { placeholder: "批次名称（如 官方运营活动 / 补偿发放）" });
+        var admCountI = el("input", { type: "number", min: "1", max: "200", value: "10", placeholder: "生成数量 (1-200)" });
+        var admDaysI = el("input", { type: "number", min: "1", max: "3650", placeholder: "有效天数（留空永不过期）" });
+        var admCustomI = el("input", { placeholder: "可选自定义活动口令（避开 16 位）" });
+        var admMaxUsesI = el("input", { type: "number", min: "1", max: "10000", value: "100", placeholder: "每码可用次数" });
+        var admPromoRow = el("div", { class: "gnoth-form-grid", hidden: true }, admCustomI, admMaxUsesI);
+        admTypeSel.addEventListener("change", function () {
+          admPromoRow.hidden = admTypeSel.value !== "promo";
+          admCountI.disabled = admTypeSel.value === "promo" && Boolean(admCustomI.value.trim());
+        });
+        admCustomI.addEventListener("input", function () {
+          admCountI.disabled = admTypeSel.value === "promo" && Boolean(admCustomI.value.trim());
+        });
+
+        var admGenBtn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: "管理员签发 CD-Key", disabled: !apps.length });
+        var admExportHost = el("div");
+        if (lastAdminKeyExport) {
+          admExportHost.append(buildOneTimeExportBox(lastAdminKeyExport, lastAdminKeyExport.app ? lastAdminKeyExport.app.title : "管理员签发"));
+        }
+        admGenBtn.addEventListener("click", function () {
+          var targetId = Number(admAppSel.value);
+          if (!targetId) return GS.toast("请先选择目标游戏或应用");
+          var payload = {
+            appId: targetId,
+            batchName: admBatchI.value.trim() || "管理员签发",
+            keyType: admTypeSel.value,
+            count: Number(admCountI.value) || 10,
+          };
+          if (admDaysI.value.trim()) payload.expiresInDays = Number(admDaysI.value);
+          if (admTypeSel.value === "promo") {
+            if (admCustomI.value.trim()) payload.customCode = admCustomI.value.trim();
+            payload.maxUses = Number(admMaxUsesI.value) || 100;
+          }
+          var done = GS.busy(admGenBtn, "签发中…");
+          GS.api("POST", "/api/gnoth/v1/admin/keys", payload).then(function (r) {
+            lastAdminKeyExport = r;
+            GS.toast("已为《" + (r.app ? r.app.title : "#" + targetId) + "》生成 " + r.keys.length + " 枚 CD-Key");
+            load();
+          }).catch(fail).finally(done);
+        });
+
+        var admLookupI = el("input", { placeholder: "全站任意 CD-Key 客服查询（XXXX-XXXX-XXXX-XXXX 或活动口令）" });
+        var admLookupBtn = el("button", { type: "button", class: "btn btn-sm", text: "全站查询" });
+        var admLookupOut = el("div");
+        admLookupBtn.addEventListener("click", function () {
+          if (!admLookupI.value.trim()) return GS.toast("请输入激活码");
+          GS.api("POST", "/api/gnoth/v1/admin/keys/lookup", { code: admLookupI.value.trim() })
+            .then(function (d) { renderLookupResult(admLookupOut, d); }).catch(fail);
+        });
+
+        var admBatchesHost = el("div", { style: "display:grid;gap:.45rem" });
+        if (!(adminKeys.batches || []).length) {
+          admBatchesHost.append(el("span", { class: "small muted", text: "全站暂未签发 CD-Key 批次。" }));
+        } else {
+          adminKeys.batches.slice(0, 12).forEach(function (b) {
+            var pct = b.capacityTotal > 0 ? Math.min(100, Math.round((b.usesTotal / b.capacityTotal) * 100)) : 0;
+            admBatchesHost.append(el("div", { class: "gnoth-kv" },
+              el("div", { class: "gnoth-kv-row" },
+                el("div", { class: "row" },
+                  el("strong", { text: "#" + b.id + " " + b.name }),
+                  badge(b.appTitle),
+                  badge(b.keyTypeLabel),
+                  b.creatorUsername ? el("span", { class: "small muted", text: "by @" + b.creatorUsername }) : null,
+                ),
+                b.status === "active"
+                  ? el("div", { class: "row" },
+                    el("button", {
+                      type: "button", class: "btn btn-sm", text: "作废未用",
+                      onclick: function () {
+                        var reason = window.prompt("管理员作废原因：", "管理员停止发放");
+                        if (reason === null) return;
+                        GS.api("POST", "/api/gnoth/v1/admin/keys/revoke", { batchId: b.id, revokeEntitlements: false, reason: reason }).then(function (r) {
+                          GS.toast("已作废 " + r.revokedKeysCount + " 枚未用激活码");
+                          load();
+                        }).catch(fail);
+                      },
+                    }),
+                    el("button", {
+                      type: "button", class: "btn btn-sm btn-danger", text: "追溯收回",
+                      onclick: function () {
+                        var reason = window.prompt("追溯作废原因（将同步收回通过该批激活码获得的库权限）：", "管理员追溯作废");
+                        if (reason === null) return;
+                        GS.api("POST", "/api/gnoth/v1/admin/keys/revoke", { batchId: b.id, revokeEntitlements: true, reason: reason }).then(function (r) {
+                          GS.toast("已作废 " + r.revokedKeysCount + " 枚，收回 " + r.revokedEntitlementsCount + " 项权限");
+                          load();
+                        }).catch(fail);
+                      },
+                    }),
+                  )
+                  : badge("已作废" + (b.revokeReason ? "：" + b.revokeReason : ""), "danger"),
+              ),
+              el("div", { class: "gnoth-key-progress" }, el("span", { style: "width:" + pct + "%" })),
+              el("div", { class: "gnoth-kv-row small muted" },
+                el("span", { text: "兑换：" + b.usesTotal + " / " + b.capacityTotal + "（" + b.totalCount + " 枚）" }),
+                el("span", { text: b.expiresAt ? ("有效期至 " + fmtDateTime(b.expiresAt)) : "永久有效" }),
+              ),
+            ));
+          });
+        }
+
+        host.append(el("div", { class: "gnoth-card" },
+          el("div", { class: "gnoth-card-head" },
+            el("h3", { text: "管理员 CD-Key 发行台（全站任意游戏）" }),
+            el("span", { class: "small muted", text: "格式 XXXX-XXXX-XXXX-XXXX · 仅存哈希 · 支持追溯作废" }),
+          ),
+          el("div", { class: "gnoth-form-grid" }, admAppSel, admTypeSel, admBatchI, admCountI),
+          el("div", { class: "gnoth-form-grid" }, admDaysI, el("div", { class: "row" }, admGenBtn)),
+          admPromoRow,
+          admExportHost,
+          el("div", { class: "row" }, el("div", { class: "grow" }, admLookupI), admLookupBtn),
+          admLookupOut,
+          admBatchesHost,
         ));
 
         var appCard = el("div", { class: "gnoth-card" },
@@ -1024,6 +1661,10 @@
                 el("span", { class: "small muted", text: "开发者 @" + (a.developer ? a.developer.username : "?") }),
               ),
               el("div", { class: "row" },
+                el("button", {
+                  type: "button", class: "btn btn-sm", text: "管理 / CD-Key",
+                  onclick: function () { openDevAppModal(a, load); },
+                }),
                 a.status !== "published" ? el("button", {
                   type: "button", class: "btn btn-sm btn-primary", text: "通过并上架",
                   onclick: function () {
@@ -1063,6 +1704,7 @@
   function renderActiveTab() {
     if (state.activeTab === "store") renderStoreTab();
     else if (state.activeTab === "library") renderLibraryTab();
+    else if (state.activeTab === "redeem") renderRedeemTab();
     else if (state.activeTab === "social") renderSocialTab();
     else if (state.activeTab === "dev") renderDevTab();
     else if (state.activeTab === "connect") renderConnectTab();
