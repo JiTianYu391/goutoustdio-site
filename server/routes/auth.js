@@ -41,7 +41,11 @@ r.post("/login", authLimit, async (req, res) => {
   // 用户不存在时也做一次哈希，避免时序差异泄露账号是否存在
   const ok = u ? await A.verifyPassword(password, u.password_hash) : (await A.hashPassword(password), false);
   if (!ok) return res.status(401).json({ error: "账号或密码错误" });
-  if (u.banned) return res.status(403).json({ error: `账号已被封禁${u.ban_reason ? "：" + u.ban_reason : ""}` });
+  if (u.banned) return res.status(403).json({
+    error: "账号已被封禁", banned: true,
+    reason: u.ban_reason || "", final: !!u.ban_final,
+    appealUrl: u.ban_appeal_url || "", ref: u.ban_ref || "",
+  });
   if (u.totp_secret) {
     res.cookie(A.MFA_COOKIE, A.createMfaPending(u.id), mfaCookie);
     return res.json({ mfa: "totp" });

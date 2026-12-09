@@ -2,6 +2,7 @@
 (function () {
   "use strict";
   var $ = function (s) { return document.querySelector(s); };
+  var el = GS.el, icon = GS.icon;
   var shell = $(".auth-shell"), page = shell.dataset.page, flashBox = $("#flash");
   var qs = new URLSearchParams(location.search);
   var next = (function () { var n = qs.get("next") || ""; return /^\/(?!\/)/.test(n) ? n : "/account"; })(); // 只允许站内跳转
@@ -12,13 +13,37 @@
   }
   function ok(msg) { GS.flash(flashBox, msg, "success"); }
   function data(form) { var d = {}; new FormData(form).forEach(function (v, k) { d[k] = v; }); return d; }
+
+  /* 封禁页：参照 Anthropic 的最终决定页面 */
+  function showBan(d) {
+    var paras = String(d.reason || "").trim().split(/\r?\n\r?\n/).filter(Boolean);
+    if (!paras.length) paras = [d.final ? "经过仔细审核，我们决定不恢复您对 GoutouStdio Games 的访问权限。" : "您的账号已被暂停使用。"];
+    var appeal = String(d.appealUrl || "").trim();
+    document.body.classList.add("ban-page");
+    shell.classList.add("is-ban");
+    shell.replaceChildren(el("div", { class: "ban-notice" },
+      el("a", { class: "ban-brand", href: "/", text: "GoutouStdio" }),
+      el("div", { class: "ban-lock", "aria-hidden": "true" }, icon("lock")),
+      el("h1", { class: "auth-title", text: d.final ? "我们已作出最终决定" : "您的账户已被封禁" }),
+      el("div", { class: "ban-body" }, paras.map(function (p) { return el("p", { text: p }); })),
+      d.ref ? el("p", { class: "ban-ref", text: "参考编号：" + d.ref }) : null,
+      !d.final && appeal ? el("p", { class: "ban-actions" }, el("a", { class: "btn", href: appeal, text: "提交申诉" })) : null,
+      el("p", { class: "ban-back" }, el("a", { href: "/", text: "返回首页" })),
+      el("p", { class: "ban-credit", text: "字体：Anthropic Serif / Sans / Mono，© 2025–2026 Anthropic PBC。仅本地预览使用。" })
+    ));
+  }
+
   function submit(form, fn) {
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       if (!form.checkValidity()) { var bad = form.querySelector(":invalid"); bad.focus(); fail(bad.validationMessage); return; }
       var btn = form.querySelector("[type=submit]"), done = GS.busy(btn, "请稍候…");
       GS.flash(flashBox, "");
-      Promise.resolve(fn(data(form))).catch(function (err) { if (!err.cancelled) fail(err.message); }).finally(done);
+      Promise.resolve(fn(data(form))).catch(function (err) {
+        if (err.cancelled) return;
+        if (err.data && err.data.banned) return showBan(err.data);
+        fail(err.message);
+      }).finally(done);
     });
   }
 
@@ -49,6 +74,7 @@
     $("#code").addEventListener("input", function () { if (!recovery && /^\d{6}$/.test(this.value)) $("#f-2fa").requestSubmit(); });
     submit($("#f-2fa"), function (d) {
       return GS.api("POST", "/api/login/2fa", d).then(function () { location.href = next; }).catch(function (err) {
+        if (err.data && err.data.banned) { showBan(err.data); return; }
         if (err.data && err.data.restart) setTimeout(function () { location.reload(); }, 1500);
         $("#code").select(); throw err;
       });
@@ -63,7 +89,10 @@
         .then(function (opts) { return W.startAuthentication({ optionsJSON: opts }); })
         .then(function (resp) { return GS.api("POST", "/api/passkey/login", { response: resp }); })
         .then(function () { location.href = next; })
-        .catch(function (err) { if (err.name !== "NotAllowedError" && err.name !== "AbortError") fail(err.message); else fail("已取消通行密钥验证"); })
+        .catch(function (err) {
+          if (err.data && err.data.banned) return showBan(err.data);
+          if (err.name !== "NotAllowedError" && err.name !== "AbortError") fail(err.message); else fail("已取消通行密钥验证");
+        })
         .finally(done);
     });
   }

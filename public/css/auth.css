@@ -4,6 +4,38 @@
    UnderlineNav / Blankslate / Timeline。颜色全部引用站点 tokens（--pg-*）。
    ========================================================================== */
 
+/* Anthropic brand fonts — Copyright 2025-2026 Anthropic PBC. Local preview only; see fonts/anthropic/NOTICE.txt.
+   The .woff2 files are intentionally gitignored; without them the fallback stacks below apply. */
+@font-face {
+  font-family: "Anthropic Serif"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("/fonts/anthropic/AnthropicSerif-Roman.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Anthropic Serif"; font-style: italic; font-weight: 100 900; font-display: swap;
+  src: url("/fonts/anthropic/AnthropicSerif-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Anthropic Sans"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("/fonts/anthropic/AnthropicSans-Roman.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Anthropic Sans"; font-style: italic; font-weight: 100 900; font-display: swap;
+  src: url("/fonts/anthropic/AnthropicSans-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Anthropic Mono"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("/fonts/anthropic/AnthropicMono-Roman.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Anthropic Mono"; font-style: italic; font-weight: 100 900; font-display: swap;
+  src: url("/fonts/anthropic/AnthropicMono-Italic.woff2") format("woff2");
+}
+/* Anthropic Serif CJK Extension (cjk-only-bold) — CJK outlines under SIL OFL 1.1; see NOTICE.txt + OFL.txt */
+@font-face {
+  font-family: "Anthropic Serif CJK"; font-style: normal; font-weight: 500 900; font-display: swap;
+  src: url("/fonts/anthropic/AnthropicSerifWebText-CJK-Only-Bold.woff2") format("woff2");
+}
+
 :root {
   --ui-success: #1a7f37; --ui-danger: #cf222e; --ui-attention: #9a6700; --ui-done: #8250df;
   --ui-input-bg: var(--pg-bg-raised);
@@ -321,3 +353,50 @@ body.theme-dark {
 .toolbar input[type=search] { max-width: 20rem; }
 .progress { height: .4rem; border-radius: 1rem; background: var(--ui-btn-bg); overflow: hidden; min-width: 5rem; }
 .progress i { display: block; height: 100%; background: var(--ui-success); }
+
+/* ---------- 封禁页：Anthropic ivory 风格 ---------- */
+body.ban-page { background: #faf9f5; color: #141413; }
+body.ban-page .site-header,
+body.ban-page .site-footer,
+body.ban-page #auth-fx { display: none !important; }
+body.ban-page main,
+body.ban-page .auth-wrap { background: #faf9f5; }
+body.ban-page .auth-wrap { min-height: 100vh; padding: 3.5rem 1.5rem 4rem; }
+body.ban-page .auth-wrap::before,
+body.ban-page .auth-wrap::after { display: none; }
+.auth-shell.is-ban { max-width: 40rem; gap: 0; animation: none; }
+.ban-notice {
+  --ban-ink: #141413; --ban-body: #3d3d3a; --ban-muted: #6b6b68;
+  max-width: 40rem; margin: 0 auto; padding: 0 0 3rem; color: var(--ban-body);
+  font-family: "Anthropic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+}
+.ban-brand {
+  display: inline-block; margin-bottom: 4.5rem; font-weight: 600; font-size: 1.15rem; letter-spacing: -.01em;
+  font-family: "Anthropic Serif", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", Georgia, "Times New Roman", serif;
+  color: var(--ban-ink) !important; text-decoration: none;
+}
+.ban-brand:hover { text-decoration: none; opacity: .7; }
+.ban-lock { width: 2.6rem; height: 2.6rem; margin-bottom: 1.6rem; color: var(--ban-ink); }
+.ban-lock .icon { width: 100%; height: 100%; stroke-width: 1.4; }
+.ban-notice .auth-title {
+  text-align: left; margin: 0 0 1.4rem; color: var(--ban-ink);
+  font-family: "Anthropic Serif CJK", "Anthropic Serif", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", Georgia, "Times New Roman", serif;
+  font-size: clamp(1.75rem, 4vw, 2.25rem); font-weight: 500; letter-spacing: -.02em;
+}
+.ban-body { display: grid; gap: 1rem; margin: 0 0 1.75rem; color: var(--ban-body); font-size: 1.0625rem; line-height: 1.75; }
+.ban-body p { margin: 0; white-space: pre-wrap; }
+.ban-note { margin: 0 0 1.25rem; color: var(--ban-muted); font-size: .95rem; line-height: 1.65; }
+.ban-ref { margin: 2rem 0 1.75rem; color: #8a8a85; font-family: "Anthropic Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
+.ban-actions { margin: 0 0 1.5rem; }
+.ban-actions .btn { height: 2.6rem; padding: 0 1.1rem; color: #faf9f5; background: var(--ban-ink); border-color: var(--ban-ink); border-radius: 6px; font-weight: 500; }
+.ban-actions .btn:hover { color: #faf9f5; background: #2b2a27; border-color: #2b2a27; }
+.ban-back { margin: 0; font-size: .875rem; }
+body.ban-page .ban-back a { color: var(--ban-muted) !important; text-decoration: underline; text-underline-offset: 3px; }
+body.ban-page .ban-back a:hover { color: var(--ban-ink) !important; }
+.ban-credit { margin: 2rem 0 0; color: #a3a29c; font-size: .6875rem; line-height: 1.55; }
+
+/* ---------- 对话框扩展 ---------- */
+.ui-dialog.wide { width: min(100% - 2rem, 44rem); }
+.preset-row { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.check { display: flex; align-items: flex-start; gap: .5rem; margin-top: 1rem; font-size: var(--pg-text-sm); color: var(--pg-fg-1); cursor: pointer; }
+.check input { margin-top: .2rem; }

@@ -61,6 +61,11 @@ add("sessions", "ip", "TEXT NOT NULL DEFAULT ''");
 // ---- v3：两步验证 / Passkey / 订阅 / 评论回复与点赞 / 工单 / 封禁 ----
 add("users", "banned", "INTEGER NOT NULL DEFAULT 0");
 add("users", "ban_reason", "TEXT NOT NULL DEFAULT ''");
+add("users", "ban_final", "INTEGER NOT NULL DEFAULT 0");
+add("users", "ban_appeal_url", "TEXT NOT NULL DEFAULT ''");
+add("users", "ban_ref", "TEXT NOT NULL DEFAULT ''");
+add("users", "banned_at", "INTEGER NOT NULL DEFAULT 0");
+add("users", "banned_by", "INTEGER");
 add("users", "totp_secret", "TEXT");
 add("users", "totp_pending", "TEXT");
 add("users", "totp_last_step", "INTEGER NOT NULL DEFAULT 0");
@@ -127,6 +132,16 @@ db.exec(`
     created_by INTEGER,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS ban_events (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,               -- ban | unban
+    reason TEXT NOT NULL DEFAULT '',
+    final INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_ban_events_user ON ban_events(user_id, id);
 `);
 
 // ---- 开放平台：第三方应用（游戏）用 OAuth 2.0 接入账号 ----

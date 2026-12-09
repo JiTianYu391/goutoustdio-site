@@ -1,3 +1,6 @@
 node_modules/
 data/
 .env
+
+# Anthropic brand fonts — local preview only; see public/fonts/anthropic/NOTICE.txt
+public/fonts/anthropic/*.woff2

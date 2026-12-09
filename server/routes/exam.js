@@ -1641,7 +1641,10 @@ r.patch("/admin/users/:id", async (req, res) => {
   const nextRole = req.body.role !== undefined ? (req.body.role === "admin" ? "admin" : "user") : u.role;
   const emailVerified = req.body.emailVerified !== undefined ? (req.body.emailVerified ? 1 : 0) : u.email_verified;
   const banned = req.body.banned !== undefined ? (req.body.banned ? 1 : 0) : u.banned;
-  const banReason = req.body.banReason !== undefined ? str(req.body.banReason).trim().slice(0, 200) : u.ban_reason;
+  const banReason = req.body.banReason !== undefined ? str(req.body.banReason).trim().slice(0, 4000) : u.ban_reason;
+  const banFinal = req.body.banFinal !== undefined ? (req.body.banFinal ? 1 : 0) : (u.ban_final || 0);
+  const banAppealUrl = req.body.banAppealUrl !== undefined ? str(req.body.banAppealUrl).trim().slice(0, 500) : (u.ban_appeal_url || "");
+  const banRef = banned ? (u.ban_ref || `GS-${Date.now().toString(36).toUpperCase()}-${id}`) : "";
   const newPassword = str(req.body.password);
 
   if (!USER_RE.test(username)) return res.status(400).json({ error: "用户名为 2–24 位字母、数字、中文、_ 或 -" });
@@ -1676,9 +1679,11 @@ r.patch("/admin/users/:id", async (req, res) => {
   const adminManual = nextRole === "admin" ? 1 : 0;
   db.prepare(`
     UPDATE users
-    SET username=?, display_name=?, email=?, exam_no=?, department=?, role=?, admin_manual=?, email_verified=?, banned=?, ban_reason=?
+    SET username=?, display_name=?, email=?, exam_no=?, department=?, role=?, admin_manual=?, email_verified=?, banned=?, ban_reason=?,
+        ban_final=?, ban_appeal_url=?, ban_ref=?
     WHERE id=?
-  `).run(username, displayName, email, examNo || null, department, nextRole, adminManual, emailVerified, banned, banned ? banReason : "", id);
+  `).run(username, displayName, email, examNo || null, department, nextRole, adminManual, emailVerified, banned, banned ? banReason : "",
+    banned ? banFinal : 0, banned ? banAppealUrl : "", banRef, id);
 
   if (newPassword) {
     const hash = await A.hashPassword(newPassword);

@@ -6,6 +6,31 @@
   var tabs = Array.prototype.slice.call(document.querySelectorAll("[role=tab]"));
   var views = {};
 
+  var BAN_PRESETS = [
+    { label: "首次封禁", value: "针对您账户相关可疑信号的内部调查表明，您违反了我们的使用政策。因此，我们已撤销您对 GoutouStdio Games 的访问权限。\n\n如需对我们的决定提出申诉，请使用此账户登录 goutoustdio.top/gnoth，您将被引导至申诉页面。" },
+    { label: "最终决定", value: "经过仔细审核，我们决定不恢复您对 GoutouStdio Games 的访问权限。\n\n此决定为最终决定，因此您无法再次申请审核。支持团队无法审核申诉，也无法提供有关此决定的更多信息。\n\n账户处于冻结状态时，通过 Gnoth 购买的游戏不会自动退款。GoutouStdio Games 无法取消这类购买。Gnoth 的标准退款窗口为购买后 14 天内，且游玩时间不超过 2 小时。要申请退款，请登录 goutoustdio.top/gnoth，进入“购买记录”，找到 GoutouStdio Games，然后选择“申请退款”。如果购买记录中没有 GoutouStdio Games，则无需操作。此游戏尚未发行。" },
+    { label: "Final decision (EN)", value: "We have reviewed your appeal and determined that we will not restore your access to GoutouStdio Games.\n\nThis decision is final. You will not be able to request another review. Our support team cannot review appeals or provide further information about this decision.\n\nWhile your account is suspended, purchases made through Gnoth are not automatically refunded. GoutouStdio Games cannot cancel these purchases. Gnoth's standard refund window is 14 days from purchase, provided playtime does not exceed 2 hours. To request a refund, sign in to goutoustdio.top/gnoth, open \"Purchase History,\" find GoutouStdio Games, and select \"Request a Refund.\" If GoutouStdio Games does not appear in your purchase history, no action is required. The game has not been released." },
+  ];
+
+  function banDialog(u, done) {
+    GS.dialog({
+      title: "封禁 " + u.username, icon: "ban", danger: true, wide: true, confirm: "封禁",
+      text: "封禁后该用户立即退出所有设备、无法登录，评论将被隐藏。封禁理由会显示在登录页，也可以邮件通知。",
+      presets: BAN_PRESETS,
+      fields: [
+        { name: "reason", label: "封禁理由（支持多段）", type: "textarea", rows: 9, placeholder: "写清楚违反了哪条规则，以及为什么。" },
+        { name: "final", label: "最终决定：不恢复、不再审核申诉", type: "checkbox" },
+        { name: "appealUrl", label: "申诉链接", type: "text", required: false, value: "/support", note: "留空默认 /support；最终决定时可不填。" },
+        { name: "sendEmail", label: "同时发送邮件通知", type: "checkbox", value: true },
+      ],
+    }).then(function (r) {
+      if (!r) return;
+      return GS.api("POST", "/api/admin/users/" + u.id + "/ban", {
+        banned: true, reason: r.reason, final: !!r.final, appealUrl: r.appealUrl, sendEmail: !!r.sendEmail,
+      }).then(function (d) { GS.toast("已封禁" + (d.ref ? " · " + d.ref : "")); done(); });
+    }).catch(fail);
+  }
+
   function fail(err) { if (!err.cancelled) GS.toast(err.message); }
   function label(t, k) { return el("span", { class: "label" + (k ? " ui-soft-" + k : ""), text: t }); }
   function show(name) {
@@ -67,16 +92,12 @@
             ? el("button", { class: "btn btn-sm", type: "button", text: "解封", onclick: function () {
               GS.api("POST", "/api/admin/users/" + u.id + "/ban", { banned: false }).then(function () { GS.toast("已解封"); load(q); }).catch(fail);
             } })
-            : el("button", { class: "btn btn-sm btn-danger", type: "button", onclick: function () {
-              GS.dialog({ title: "封禁 " + u.username, icon: "ban", danger: true, confirm: "封禁", text: "封禁后该用户立即退出所有设备、无法登录，评论将被隐藏。",
-                fields: [{ name: "reason", label: "原因（会告知用户）", required: false, placeholder: "例如：发布垃圾信息" }] })
-                .then(function (r) { if (r) return GS.api("POST", "/api/admin/users/" + u.id + "/ban", { banned: true, reason: r.reason }).then(function () { GS.toast("已封禁"); load(q); }); }).catch(fail);
-            } }, icon("ban"), "封禁");
+            : el("button", { class: "btn btn-sm btn-danger", type: "button", onclick: function () { banDialog(u, function () { load(q); }); } }, icon("ban"), "封禁");
           tb.append(el("tr", null,
             el("td", null, el("div", { class: "user-cell" }, GS.avatar(u.username),
               el("div", null, el("a", { href: "/u/" + encodeURIComponent(u.username), style: "font-weight:600", text: u.displayName || u.username }),
                 el("div", { class: "small muted", text: "@" + u.username + " · " + u.email + (u.department ? " · " + u.department : "") })))),
-            el("td", null, flags, u.banned && u.banReason ? el("div", { class: "small muted", text: u.banReason }) : null),
+            el("td", null, flags, u.banned ? el("div", { class: "small muted", text: (u.banFinal ? "最终决定 · " : "") + (u.banRef ? u.banRef + " · " : "") + (u.banReason || "").slice(0, 80) + ((u.banReason || "").length > 80 ? "…" : "") }) : null),
             el("td", { text: String(u.comments) }),
             el("td", { class: "small muted", text: u.lastSeen ? GS.ago(u.lastSeen) : "—" }),
             el("td", { class: "small muted", text: GS.date(u.createdAt) }),

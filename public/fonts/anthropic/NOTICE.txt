@@ -1,0 +1,53 @@
+Anthropic Serif / Sans / Mono Web fonts
+========================================
+
+Copyright 2025-2026 Anthropic PBC. All rights reserved.
+
+Files
+-----
+  AnthropicSerif-Roman.woff2 / AnthropicSerif-Italic.woff2
+  AnthropicSans-Roman.woff2  / AnthropicSans-Italic.woff2
+  AnthropicMono-Roman.woff2  / AnthropicMono-Italic.woff2
+
+Source
+------
+Downloaded from the public WOFF2 assets served by https://www.anthropic.com
+on 2026-12-09. Internal family names are "Anthropic Serif Web",
+"Anthropic Sans Web" and "Anthropic Mono Web"; foundry: BSPK.
+
+License / usage
+---------------
+No license is granted for redistribution. These are proprietary Anthropic
+brand fonts, not an open-source font release. This copy is for local preview
+and this private site's ban page only.
+
+Do not:
+  - commit these files to a public repository;
+  - ship them in a public build or redistribute them;
+  - use them to imply endorsement by Anthropic.
+
+Before a public deployment, replace them with a licensed/open font
+(e.g. Source Serif 4, Inter, IBM Plex Mono) or remove the @font-face rules
+in public/css/auth.css.
+
+"Anthropic", "Anthropic Serif", "Anthropic Sans" and "Anthropic Mono" are
+brand names/trademarks of Anthropic PBC.
+
+Anthropic Serif CJK Extension (cjk-only-bold)
+---------------------------------------------
+Source: https://github.com/Moirania/Anthropic-Serif-CJK-Extension
+File:   AnthropicSerifWebText-CJK-Only-Bold.woff2 (bold CJK, regular Latin)
+System install used: fonts/cjk-only/AnthropicSerifWebText-CJK-Only.ttf
+                     (family "Anthropic Serif Web Text", Medium CJK)
+
+Upstream Latin outlines: Copyright 2025-2026 Anthropic PBC. Proprietary;
+no public font license is granted.
+Added CJK outlines: Noto Serif CJK SC, SIL Open Font License 1.1.
+Added Latin-ext / Greek / Cyrillic outlines: Noto Serif, The Noto Project
+Authors, SIL Open Font License 1.1.
+OFL.txt is included next to this notice.
+
+The extension README states that the upstream Latin redistribution rights are
+unclear; treat this as local preview only. Do not publish or redistribute the
+combined font files without checking the rights. The four extension versions
+share the same internal family name; install only one of them.

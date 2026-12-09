@@ -36,7 +36,9 @@ r.get("/users", (req, res) => {
     FROM users u WHERE u.username LIKE ? OR u.email LIKE ? OR u.display_name LIKE ? OR u.exam_no LIKE ? ORDER BY u.id DESC LIMIT 200`).all(q, q, q, q);
   res.json({ users: users.map((u) => ({ id: u.id, username: u.username, displayName: u.display_name, email: u.email, role: u.role,
     examNo: u.exam_no || "", department: u.department || "",
-    emailVerified: !!u.email_verified, banned: !!u.banned, banReason: u.ban_reason, twoFactor: !!u.totp_secret,
+    emailVerified: !!u.email_verified, banned: !!u.banned, banReason: u.ban_reason,
+    banFinal: !!u.ban_final, banAppealUrl: u.ban_appeal_url || "", banRef: u.ban_ref || "",
+    bannedAt: u.banned_at || 0, twoFactor: !!u.totp_secret,
     comments: u.comments, lastSeen: u.last_seen, createdAt: u.created_at })) });
 });
 
@@ -44,10 +46,40 @@ r.post("/users/:id/ban", (req, res) => {
   const u = db.prepare("SELECT * FROM users WHERE id=?").get(Number(req.params.id));
   if (!u) return res.status(404).json({ error: "用户不存在" });
   if (u.role === "admin") return res.status(400).json({ error: "不能封禁管理员" });
+
   const banned = !!req.body.banned;
-  db.prepare("UPDATE users SET banned=?, ban_reason=? WHERE id=?").run(banned ? 1 : 0, banned ? str(req.body.reason).slice(0, 200) : "", u.id);
-  if (banned) A.destroyUserSessions(u.id);
-  res.json({ ok: true });
+  if (!banned) {
+    db.prepare(`UPDATE users SET banned=0, ban_reason='', ban_final=0, ban_appeal_url='', ban_ref='', banned_at=0, banned_by=NULL WHERE id=?`).run(u.id);
+    db.prepare("INSERT INTO ban_events (user_id, action, reason, final, created_by, created_at) VALUES (?, 'unban', '', 0, ?, ?)")
+      .run(u.id, req.user.id, Date.now());
+    return res.json({ ok: true, ref: "" });
+  }
+
+  const reason = str(req.body.reason).trim().slice(0, 4000);
+  if (!reason) return res.status(400).json({ error: "请填写封禁理由" });
+  const final = req.body.final ? 1 : 0;
+  let appealUrl = str(req.body.appealUrl).trim().slice(0, 500);
+  if (appealUrl && !/^https?:\/\//.test(appealUrl) && !/^\//.test(appealUrl)) {
+    return res.status(400).json({ error: "申诉链接需以 http(s):// 或 / 开头" });
+  }
+  const ref = u.ban_ref || `GS-${Date.now().toString(36).toUpperCase()}-${u.id}`;
+  db.prepare(`UPDATE users SET banned=1, ban_reason=?, ban_final=?, ban_appeal_url=?, ban_ref=?, banned_at=?, banned_by=? WHERE id=?`)
+    .run(reason, final, appealUrl, ref, Date.now(), req.user.id, u.id);
+  db.prepare("INSERT INTO ban_events (user_id, action, reason, final, created_by, created_at) VALUES (?, 'ban', ?, ?, ?, ?)")
+    .run(u.id, reason, final, req.user.id, Date.now());
+  A.destroyUserSessions(u.id);
+
+  if (req.body.sendEmail) {
+    const site = process.env.SITE_URL || "";
+    const link = appealUrl
+      ? (/^https?:\/\//.test(appealUrl) ? appealUrl : site + appealUrl)
+      : site + "/support";
+    const paragraphs = reason.split(/\r?\n\r?\n/).map((p) => p.trim()).filter(Boolean);
+    sendNotice(u.email, final ? "关于您申诉的最终决定" : "您的账户已被封禁", paragraphs, {
+      link, linkText: final ? "查看详情" : "提交申诉",
+    }).catch((err) => console.warn("[admin] 封禁邮件发送失败：", err.message));
+  }
+  res.json({ ok: true, ref });
 });
 
 r.get("/comments", (req, res) => {

@@ -111,16 +111,38 @@
       var form = el("form", { method: "dialog" });
       var body = el("div", { class: "dialog-body" });
       if (o.text) body.append(el("p", { class: "muted", style: "margin:0 0 1rem", text: o.text }));
+      if (o.presets && o.presets.length) {
+        var presetBox = el("div", { class: "preset-row" });
+        o.presets.forEach(function (p) {
+          presetBox.append(el("button", { class: "btn btn-sm", type: "button", text: p.label, onclick: function () {
+            var ta = form.querySelector("textarea[name='" + (p.field || "reason") + "']");
+            if (ta) { ta.value = p.value; ta.focus(); }
+          } }));
+        });
+        body.append(presetBox);
+      }
       (o.fields || []).forEach(function (f) {
-        body.append(el("div", { class: "field" }, el("label", { for: "dlg-" + f.name, text: f.label }),
-          f.type === "textarea" ? el("textarea", { id: "dlg-" + f.name, name: f.name, placeholder: f.placeholder || "" })
-            : el("input", { id: "dlg-" + f.name, name: f.name, type: f.type || "text", autocomplete: f.autocomplete || "off", placeholder: f.placeholder || "", value: f.value || "", required: f.required !== false })));
+        if (f.type === "checkbox") {
+          body.append(el("label", { class: "check" },
+            el("input", { type: "checkbox", name: f.name, checked: f.value ? true : null }),
+            el("span", { text: f.label })));
+          return;
+        }
+        var input;
+        if (f.type === "textarea") {
+          input = el("textarea", { id: "dlg-" + f.name, name: f.name, rows: f.rows || 6, placeholder: f.placeholder || "", required: f.required !== false });
+          input.value = f.value || "";
+        } else {
+          input = el("input", { id: "dlg-" + f.name, name: f.name, type: f.type || "text", autocomplete: f.autocomplete || "off", placeholder: f.placeholder || "", value: f.value || "", required: f.required !== false });
+        }
+        body.append(el("div", { class: "field" }, el("label", { for: "dlg-" + f.name, text: f.label }), input,
+          f.note ? el("p", { class: "note", text: f.note }) : null));
       });
       var err = el("div");
       body.prepend(err);
       var ok = el("button", { class: "btn " + (o.danger ? "btn-danger-fill" : "btn-primary"), type: "submit", text: o.confirm || "确定" });
       var cancel = el("button", { class: "btn", type: "button", text: "取消" });
-      var d = el("dialog", { class: "ui-dialog ui", "aria-label": o.title },
+      var d = el("dialog", { class: "ui-dialog ui" + (o.wide ? " wide" : ""), "aria-label": o.title },
         el("header", null, o.icon ? icon(o.icon) : null, o.title), form);
       form.append(body, el("footer", null, cancel, ok));
       document.body.appendChild(d);
