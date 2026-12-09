@@ -117,6 +117,12 @@
           presetBox.append(el("button", { class: "btn btn-sm", type: "button", text: p.label, onclick: function () {
             var ta = form.querySelector("textarea[name='" + (p.field || "reason") + "']");
             if (ta) { ta.value = p.value; ta.focus(); }
+            if (p.set) Object.keys(p.set).forEach(function (name) {
+              var input = form.elements[name];
+              if (!input) return;
+              if (input.type === "checkbox") input.checked = !!p.set[name];
+              else input.value = p.set[name];
+            });
           } }));
         });
         body.append(presetBox);
