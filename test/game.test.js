@@ -136,13 +136,20 @@ test("双人房间、移动、开镜狙击与机器人接管", async () => {
   const moved = Math.hypot(s1.you.x - s0.you.x, s1.you.z - s0.you.z);
   assert.ok(moved > 0.4, `moved ${moved}`);
 
+  // 武器计时按输入帧算（和客户端预测一致），所以等待期间要像真实客户端一样持续发输入
   sendInput(a, { keys: 0, aim: true, slot: 3 });
-  await sleep(300);
+  for (let i = 0; i < 9; i++) {
+    await sleep(33);
+    sendInput(a, { keys: 0, aim: true });
+  }
   const s2 = latest(a, (m) => m.t === "snapshot" && m.state === "live");
   assert.equal(s2.you.weapon, "sniper");
   assert.equal(s2.you.aiming, true);
 
-  await sleep(400);
+  for (let i = 0; i < 12; i++) {
+    sendInput(a, { keys: 0, aim: true });
+    await sleep(33);
+  }
   const before = s2.you.ammo.sniper.mag;
   sendInput(a, { keys: 0, aim: true, fire: true });
   const s3 = await waitFor(

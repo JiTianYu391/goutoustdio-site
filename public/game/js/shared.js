@@ -596,6 +596,23 @@ export function stepPlayer(p, input, dt, boxes = SOLID_BOUNDS) {
   return p;
 }
 
+// 武器计时（射速、换弹、切枪、连发扩散）在客户端和服务器各算一遍，必须逐帧一致。
+// 两端的时钟都是一帧帧累加 1/30 秒，浮点误差会让“刚好 3 帧 = 0.1 秒”有时算成没到，
+// 于是同一把步枪一边每 3 帧开一枪、一边每 4 帧开一枪（实测服务器少开约 9%，弹道种子也跟着错开）。
+// 比较时统一留 1 微秒容差，两边结果就和整数帧计数一样确定。
+export const TIME_EPS = 1e-6;
+export const SPRAY_RESET = 0.4;
+
+/** now 是否已经到达 at（带容差）。 */
+export function timeReached(now, at) {
+  return now >= at - TIME_EPS;
+}
+
+/** 开这一枪之后的连发计数：距上一枪超过 SPRAY_RESET 秒就从 0 开始。 */
+export function nextSpray(spray, now, lastShotAt) {
+  return now - lastShotAt > SPRAY_RESET + TIME_EPS ? 0 : Math.min(8, (spray || 0) + 1);
+}
+
 export function damageFor(part, weaponId) {
   const w = WEAPONS[weaponId] || WEAPONS.rifle;
   return w.damage[part] ?? w.damage.body;
