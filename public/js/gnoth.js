@@ -6,7 +6,21 @@
   var root = document.getElementById("gnoth-root");
   var adminNav = document.getElementById("gnoth-admin-nav");
   var navBtns = Array.prototype.slice.call(document.querySelectorAll(".gnoth-nav-item[data-tab]"));
+  var navEl = document.getElementById("gnoth-nav");
+  var indicator = document.getElementById("gnoth-nav-indicator");
+  var pageTitle = document.getElementById("gnoth-page-title");
+  var pageSub = document.getElementById("gnoth-page-sub");
   var VALID_TABS = ["store", "library", "redeem", "social", "dev", "connect", "admin"];
+  var ADMIN_TABS = ["dev", "connect", "admin"];
+  var TAB_META = {
+    store: ["商店", "发现并获取接入 Gnoth 的游戏"],
+    library: ["游戏库", "你拥有的游戏、云存档与成就"],
+    redeem: ["兑换激活码", "输入 XXXX-XXXX-XXXX-XXXX 格式的激活码，把游戏加入库中"],
+    social: ["好友", "在线状态、好友申请与正在玩的游戏"],
+    dev: ["发布台", "管理游戏、版本、激活码与成就（仅管理员）"],
+    admin: ["审核与总览", "上架审核、全站激活码与运营数据（仅管理员）"],
+    connect: ["对接信息", "客户端与游戏服务端接入所需的地址和参数（仅管理员）"],
+  };
   var KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
   var state = {
@@ -152,16 +166,27 @@
     ta.value = plainText;
     return el("div", { class: "gnoth-key-export" },
       el("div", { class: "gnoth-kv-row" },
-        el("strong", { text: (labelPrefix || "新签发批次") + " #" + res.batch.id + " · 共 " + res.keys.length + " 枚明文激活码（仅本次展示）" }),
+        el("strong", { text: (labelPrefix || "新签发批次") + " #" + res.batch.id + " · 共 " + res.keys.length + " 枚激活码" }),
         el("div", { class: "row" },
           el("button", { type: "button", class: "btn btn-sm btn-primary", text: "复制全部", onclick: function () { copyText(res.keys.join("\n"), "已复制 " + res.keys.length + " 枚激活码"); } }),
           el("button", { type: "button", class: "btn btn-sm", text: "导出 CSV", onclick: function () { downloadCsv("gnoth-keys-batch-" + res.batch.id + ".csv", res.csv || res.keys.join("\n")); } }),
         ),
       ),
-      el("span", { class: "small muted", text: "系统数据库仅保存 SHA-256 哈希摘要，关闭此面板后无法再次查看明文，请立即保存。" }),
+      el("span", { class: "small muted", text: "激活码已加密保存，关掉也没关系：在批次列表里点「导出」或在明细里点「显示」都能再次查看。" }),
       ta,
     );
   }
+  /* 重新导出整个批次（明文已加密保存，随时可取） */
+  function exportBatch(url, host) {
+    GS.api("GET", url).then(function (r) {
+      var keys = r.keys.map(function (k) { return k.code; }).filter(Boolean);
+      host.textContent = "";
+      host.append(buildOneTimeExportBox({ keys: keys, csv: r.csv, batch: r.batch }, r.batch.name || "批次"));
+      if (r.missingPlaintext) GS.toast(r.missingPlaintext + " 枚是旧版本签发的，只存了哈希，导出里留空");
+      host.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }).catch(fail);
+  }
+
   function renderLookupResult(host, d) {
     host.textContent = "";
     if (!d.found) {
@@ -204,14 +229,47 @@
     return "store";
   }
 
+  function isAdmin() { return Boolean(state.me && state.me.role === "admin"); }
+
+  /* 选中块：一个独立的指示器在导航项之间平滑滑动（只动 transform / 尺寸，不再整块闪现） */
+  function moveIndicator(instant) {
+    if (!indicator || !navEl) return;
+    var btn = navBtns.find(function (b) { return b.dataset.tab === state.activeTab && b.offsetParent !== null; });
+    if (!btn) { indicator.style.opacity = "0"; return; }
+    var navBox = navEl.getBoundingClientRect();
+    var box = btn.getBoundingClientRect();
+    if (instant) indicator.classList.add("no-anim");
+    indicator.style.width = box.width + "px";
+    indicator.style.height = box.height + "px";
+    indicator.style.transform = "translate(" + (box.left - navBox.left + navEl.scrollLeft) + "px," + (box.top - navBox.top + navEl.scrollTop) + "px)";
+    indicator.style.opacity = "1";
+    if (instant) {
+      void indicator.offsetWidth;
+      indicator.classList.remove("no-anim");
+    }
+  }
+  window.addEventListener("resize", function () { moveIndicator(true); });
+
   function switchTab(tab) {
     if (VALID_TABS.indexOf(tab) === -1) tab = "store";
-    if (tab === "admin" && (!state.me || state.me.role !== "admin")) tab = "store";
+    if (ADMIN_TABS.indexOf(tab) !== -1 && !isAdmin()) tab = "store";
+    var first = !state.tabShown;
+    state.tabShown = true;
     state.activeTab = tab;
     navBtns.forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
+    moveIndicator(first);
+    var meta = TAB_META[tab] || ["Gnoth", ""];
+    if (pageTitle) pageTitle.textContent = meta[0];
+    if (pageSub) pageSub.textContent = meta[1];
+    document.title = meta[0] + " · Gnoth";
     var keepSearch = tab === "redeem" && state.pendingRedeemCode ? ("?code=" + encodeURIComponent(state.pendingRedeemCode)) : "";
     history.replaceState(null, "", "/gnoth" + keepSearch + "#" + tab);
     renderActiveTab();
+    if (!first) {
+      root.classList.remove("is-entering");
+      void root.offsetWidth;
+      root.classList.add("is-entering");
+    }
   }
   navBtns.forEach(function (b) {
     b.addEventListener("click", function () { switchTab(b.dataset.tab); });
@@ -220,10 +278,10 @@
   function requireLoginCard(title, desc) {
     root.textContent = "";
     var nextUrl = "/gnoth" + (state.activeTab === "redeem" && state.pendingRedeemCode ? ("/redeem?code=" + encodeURIComponent(state.pendingRedeemCode)) : ("#" + state.activeTab));
-    root.append(el("div", { class: "box" }, el("div", { class: "blankslate" },
+    root.append(el("div", { class: "gnoth-empty" }, el("div", { class: "blankslate" },
       icon("shield"),
       el("h3", { text: title || "需要登录 GoutouStdio 账号" }),
-      el("p", { text: desc || "Gnoth 平台直接使用 GoutouStdio 统一账号体系。请先登录以管理游戏库、兑换激活码、管理好友或发布游戏。" }),
+      el("p", { text: desc || "用 GoutouStdio 账号登录后，就能查看游戏库、兑换激活码和管理好友。" }),
       el("a", { class: "btn btn-primary", href: "/login?next=" + encodeURIComponent(nextUrl), text: "立即登录 →" }),
     )));
   }
@@ -258,91 +316,160 @@
     } catch (_e) { /* ignore */ }
   }
 
-  /* ---------- 1. 商店目录 ---------- */
+  /* ---------- 1. 商店（参考 Steam / Epic：头图推荐 + 筛选条 + 卡片网格） ---------- */
+  var PLATFORM_META = {
+    windows: ["i-g-win", "Windows"],
+    linux: ["i-g-linux", "Linux"],
+    macos: ["i-g-mac", "macOS"],
+    android: ["i-g-android", "Android"],
+    universal: ["i-g-library", "通用"],
+  };
+  function svgUse(id, cls) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", cls || "icon");
+    svg.setAttribute("aria-hidden", "true");
+    var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#" + id);
+    svg.appendChild(use);
+    return svg;
+  }
+  function platformIcons(list) {
+    return el("span", { class: "gnoth-plats" }, (list || []).map(function (p) {
+      var m = PLATFORM_META[p];
+      if (!m) return null;
+      var s = el("span", { class: "gnoth-plat", title: m[1] }, svgUse(m[0]));
+      s.setAttribute("aria-label", m[1]);
+      return s;
+    }));
+  }
+  function coverNode(app, cls) {
+    var hue = 0;
+    for (var i = 0; i < app.title.length; i++) hue = (hue * 31 + app.title.charCodeAt(i)) % 360;
+    return el("div", { class: cls || "gnoth-cover", style: "--h:" + hue },
+      app.coverUrl
+        ? el("img", { src: app.coverUrl, alt: "", loading: "lazy" })
+        : el("span", { class: "gnoth-cover-fallback", text: app.title.slice(0, 2).toUpperCase() }),
+    );
+  }
+  function priceNode(app) {
+    var onSale = app.discountPct > 0 && app.priceCents > 0;
+    return el("div", { class: "gnoth-price" + (onSale ? " is-sale" : "") },
+      onSale ? el("span", { class: "gnoth-sale", text: "-" + app.discountPct + "%" }) : null,
+      onSale ? el("del", { text: fmtPrice(app.priceCents, app.currency) }) : null,
+      el("span", { class: "gnoth-price-now", text: fmtPrice(app.effectivePriceCents, app.currency) }),
+    );
+  }
+
   function renderStoreTab() {
     root.textContent = "";
-    var qInp = el("input", { type: "search", placeholder: "搜索游戏名称、开发商或标签…", style: "min-width:14rem" });
-    var platSel = el("select", { "aria-label": "按平台筛选" },
-      el("option", { value: "", text: "全部平台" }),
-      ["windows", "linux", "macos", "android"].map(function (p) { return el("option", { value: p, text: p.toUpperCase() }); }),
+    var filters = { platform: "", sort: "featured", freeOnly: false, q: "" };
+    var hero = el("div", { class: "gnoth-hero-host" });
+    var qInp = el("input", { type: "search", placeholder: "搜索游戏", "aria-label": "搜索游戏" });
+    var searchBox = el("label", { class: "gnoth-search" }, icon("search"), qInp);
+    var chips = el("div", { class: "gnoth-chips", role: "group", "aria-label": "按平台筛选" });
+    [["", "全部"], ["windows", "Windows"], ["linux", "Linux"], ["macos", "macOS"], ["android", "Android"]].forEach(function (p) {
+      var b = el("button", { type: "button", class: "gnoth-chip", "aria-pressed": String(p[0] === ""), text: p[1] });
+      b.addEventListener("click", function () {
+        filters.platform = p[0];
+        Array.prototype.forEach.call(chips.children, function (c) { c.setAttribute("aria-pressed", String(c === b)); });
+        load();
+      });
+      chips.append(b);
+    });
+    var sortSel = el("select", { "aria-label": "排序方式", class: "gnoth-select" },
+      el("option", { value: "featured", text: "推荐" }),
+      el("option", { value: "newest", text: "最新" }),
+      el("option", { value: "popular", text: "最热门" }),
+      el("option", { value: "rating", text: "好评最多" }),
+      el("option", { value: "price_asc", text: "价格从低到高" }),
     );
-    var sortSel = el("select", { "aria-label": "排序方式" },
-      el("option", { value: "featured", text: "综合推荐" }),
-      el("option", { value: "newest", text: "最新发布" }),
-      el("option", { value: "popular", text: "最多拥有" }),
-      el("option", { value: "rating", text: "好评最高" }),
-      el("option", { value: "price_asc", text: "价格最低" }),
-    );
-    var freeChk = el("input", { type: "checkbox" });
+    var freeBtn = el("button", { type: "button", class: "gnoth-chip", "aria-pressed": "false", text: "只看免费" });
+    freeBtn.addEventListener("click", function () {
+      filters.freeOnly = !filters.freeOnly;
+      freeBtn.setAttribute("aria-pressed", String(filters.freeOnly));
+      load();
+    });
+    var countNode = el("span", { class: "gnoth-count" });
     var grid = el("div", { class: "gnoth-store-grid" });
 
     root.append(
-      el("div", { class: "gnoth-bar" },
-        el("div", { class: "gnoth-bar-left" }, qInp, platSel, sortSel, el("label", { class: "row small muted" }, freeChk, "仅免费")),
-        el("div", { class: "gnoth-bar-right" },
-          el("button", { type: "button", class: "btn btn-sm", text: "发布我的游戏 →", onclick: function () { switchTab("dev"); } }),
-        ),
+      hero,
+      el("div", { class: "gnoth-toolbar" },
+        searchBox,
+        chips,
+        el("div", { class: "gnoth-toolbar-end" }, freeBtn, sortSel),
       ),
+      el("div", { class: "gnoth-section-head" }, el("h2", { text: "全部游戏" }), countNode),
       grid,
     );
 
+    function renderHero(app) {
+      hero.textContent = "";
+      if (!app) return;
+      hero.append(el("article", { class: "gnoth-hero", onclick: function () { openAppDetailModal(app.id, load); } },
+        coverNode(app, "gnoth-hero-art"),
+        el("div", { class: "gnoth-hero-body" },
+          el("span", { class: "gnoth-eyebrow", text: app.owned ? "已在你的库中" : "推荐" }),
+          el("h2", { text: app.title }),
+          el("p", { text: app.tagline || app.description || "" }),
+          el("div", { class: "gnoth-hero-foot" },
+            priceNode(app),
+            el("button", { type: "button", class: "btn btn-primary", text: app.owned ? "查看" : (app.isFree ? "免费获取" : "查看详情") }),
+            platformIcons(app.platforms),
+          ),
+        ),
+      ));
+    }
+
     function load() {
-      var qs = ["sort=" + encodeURIComponent(sortSel.value)];
-      if (qInp.value.trim()) qs.push("q=" + encodeURIComponent(qInp.value.trim()));
-      if (platSel.value) qs.push("platform=" + encodeURIComponent(platSel.value));
-      if (freeChk.checked) qs.push("freeOnly=1");
+      filters.q = qInp.value.trim();
+      filters.sort = sortSel.value;
+      var qs = ["sort=" + encodeURIComponent(filters.sort)];
+      if (filters.q) qs.push("q=" + encodeURIComponent(filters.q));
+      if (filters.platform) qs.push("platform=" + encodeURIComponent(filters.platform));
+      if (filters.freeOnly) qs.push("freeOnly=1");
+      var filtered = Boolean(filters.q || filters.platform || filters.freeOnly);
+      grid.classList.add("is-loading");
       GS.api("GET", "/api/gnoth/v1/store/apps?" + qs.join("&")).then(function (d) {
+        grid.classList.remove("is-loading");
         grid.textContent = "";
+        countNode.textContent = d.apps.length ? d.apps.length + " 款" : "";
+        renderHero(!filtered && filters.sort === "featured" ? d.apps[0] : null);
         if (!d.apps.length) {
-          grid.append(el("div", { class: "box", style: "grid-column:1/-1" }, el("div", { class: "blankslate" },
-            icon("window"),
-            el("h3", { text: "商店暂无匹配的游戏" }),
-            el("p", { text: "前往「开发者发布台」创建并上架第一款接入 Gnoth 的游戏，原生客户端即可立即拉取与下载。" }),
-            el("button", { type: "button", class: "btn btn-primary", text: "前往开发者发布台", onclick: function () { switchTab("dev"); } }),
+          grid.append(el("div", { class: "gnoth-empty", style: "grid-column:1/-1" }, el("div", { class: "blankslate" },
+            svgUse("i-g-store"),
+            el("h3", { text: filtered ? "没有符合条件的游戏" : "商店里还没有游戏" }),
+            el("p", { text: filtered ? "换个关键词或平台再试试。" : "游戏上架后会出现在这里。" }),
+            isAdmin() && !filtered ? el("button", { type: "button", class: "btn btn-primary", text: "去发布台上架", onclick: function () { switchTab("dev"); } }) : null,
           )));
           return;
         }
-        d.apps.forEach(function (app) {
-          var cover = el("div", { class: "gnoth-cover" },
-            app.coverUrl
-              ? el("img", { src: app.coverUrl, alt: app.title })
-              : el("span", { class: "gnoth-cover-fallback", text: app.title.slice(0, 2).toUpperCase() }),
-          );
-          var priceNode = el("div", { class: "gnoth-price" },
-            app.discountPct > 0 && app.priceCents > 0 ? badge("-" + app.discountPct + "%", "success") : null,
-            app.discountPct > 0 && app.priceCents > 0 ? el("del", { text: fmtPrice(app.priceCents, app.currency) }) : null,
-            el("span", { text: fmtPrice(app.effectivePriceCents, app.currency) }),
-          );
-          var card = el("article", { class: "gnoth-app-card" },
-            cover,
+        d.apps.forEach(function (app, i) {
+          var card = el("article", { class: "gnoth-app-card", style: "--i:" + Math.min(i, 12), tabindex: "0", role: "button", "aria-label": app.title },
+            el("div", { class: "gnoth-cover-wrap" },
+              coverNode(app),
+              app.owned ? el("span", { class: "gnoth-owned", title: "已在库中" }, icon("check"), "已拥有") : null,
+            ),
             el("div", { class: "gnoth-app-body" },
-              el("div", { style: "display:grid;gap:.35rem" },
-                el("div", { class: "gnoth-card-head" },
-                  el("h3", { class: "gnoth-app-title", text: app.title }),
-                  app.owned ? badge("已在库中", "success") : null,
-                ),
-                el("p", { class: "gnoth-app-tagline", text: app.tagline || app.description || "暂无简介" }),
-                el("div", { class: "gnoth-tags" },
-                  app.platforms.map(function (p) { return badge(p.toUpperCase()); }),
-                  app.stats.positivePct !== null ? badge("好评 " + app.stats.positivePct + "%", "accent") : null,
-                ),
-              ),
+              el("h3", { class: "gnoth-app-title", text: app.title }),
+              el("p", { class: "gnoth-app-tagline", text: app.tagline || (app.genres || []).join(" · ") || "暂无简介" }),
               el("div", { class: "gnoth-app-foot" },
-                priceNode,
-                el("button", { type: "button", class: "btn btn-sm btn-primary", text: "详情 / 获取", onclick: function () { openAppDetailModal(app.id, load); } }),
+                platformIcons(app.platforms),
+                priceNode(app),
               ),
             ),
           );
+          function open() { openAppDetailModal(app.id, load); }
+          card.addEventListener("click", open);
+          card.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
           grid.append(card);
         });
-      }).catch(fail);
+      }).catch(function (err) { grid.classList.remove("is-loading"); fail(err); });
     }
 
     var timer = 0;
     qInp.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(load, 220); });
-    platSel.addEventListener("change", load);
     sortSel.addEventListener("change", load);
-    freeChk.addEventListener("change", load);
     load();
   }
 
@@ -527,15 +654,12 @@
     if (!state.me) return requireLoginCard("登录查看你的 Gnoth 游戏库", "登录后可查看已购游戏、兑换 CD-Key、检查云存档与成就进度。");
     root.textContent = "";
 
-    var listHost = el("div", { style: "display:grid;gap:.85rem" });
+    var listHost = el("div", { class: "gnoth-rows" });
     root.append(
-      el("div", { class: "gnoth-card" },
-        el("div", { class: "gnoth-card-head" },
-          el("div", null,
-            el("h3", { text: "有游戏或 DLC 激活码（CD-Key）？" }),
-            el("p", { class: "small muted", style: "margin:.2rem 0 0", text: "支持 XXXX-XXXX-XXXX-XXXX 标准校验码、活动公码预览确认与历史激活凭证查询。" }),
-          ),
-          el("button", { type: "button", class: "btn btn-primary btn-sm", text: "前往激活码兑换 →", onclick: function () { switchTab("redeem"); } }),
+      el("div", { class: "gnoth-bar" },
+        el("div", { class: "gnoth-bar-left" }, el("span", { class: "small muted", text: "装了客户端后，「开始游戏」会直接在客户端里打开。" })),
+        el("div", { class: "gnoth-bar-right" },
+          el("button", { type: "button", class: "btn btn-sm", onclick: function () { switchTab("redeem"); } }, svgUse("i-g-key"), "兑换激活码"),
         ),
       ),
       listHost,
@@ -556,23 +680,19 @@
           )));
           return;
         }
-        d.library.forEach(function (item) {
-          listHost.append(el("div", { class: "gnoth-card" },
-            el("div", { class: "gnoth-card-head" },
-              el("div", { class: "row" },
-                el("strong", { text: item.title }),
-                badge("#" + item.id),
-                badge("来源：" + item.entitlement.source),
-              ),
-              el("div", { class: "row" },
-                el("a", { class: "btn btn-sm btn-primary", href: item.deepLinks.run, text: "在 Gnoth 中启动" }),
-                el("button", { type: "button", class: "btn btn-sm", text: "云存档 & 成就", onclick: function () { openPlayerServicesModal(item); } }),
-              ),
+        var SOURCE = { purchase: "购买", free: "免费领取", cdkey: "激活码", developer: "开发者", admin: "管理员发放", gift: "礼物" };
+        d.library.forEach(function (item, i) {
+          var ach = item.achievementsSummary || { unlocked: 0, total: 0 };
+          listHost.append(el("div", { class: "gnoth-row gnoth-lib-row", style: "--i:" + Math.min(i, 12) },
+            coverNode(item, "gnoth-row-thumb"),
+            el("div", { class: "gnoth-row-main" },
+              el("strong", { text: item.title }),
+              el("span", { class: "small muted", text: "游玩 " + fmtPlaytime(item.entitlement.playtimeSeconds) + " · 成就 " + ach.unlocked + "/" + ach.total + " · " + (SOURCE[item.entitlement.source] || item.entitlement.source) }),
+              ach.total ? el("div", { class: "gnoth-key-progress", title: "成就进度" }, el("span", { style: "width:" + Math.round(ach.unlocked / ach.total * 100) + "%" })) : null,
             ),
-            el("div", { class: "row small muted" },
-              el("span", { text: "游玩时长：" + fmtPlaytime(item.entitlement.playtimeSeconds) }),
-              el("span", { text: "· 成就：" + item.achievementsSummary.unlocked + " / " + item.achievementsSummary.total }),
-              el("span", { text: "· 云存档槽位：" + item.cloudSaveCount }),
+            el("div", { class: "gnoth-row-acts row" },
+              el("button", { type: "button", class: "btn btn-sm", text: "存档与成就", onclick: function () { openPlayerServicesModal(item); } }),
+              el("a", { class: "btn btn-sm btn-primary", href: item.deepLinks.run }, icon("play"), "开始游戏"),
             ),
           ));
         });
@@ -964,13 +1084,14 @@
 
   /* ---------- 4. Gnothworks 开发者发布台 ---------- */
   function renderDevTab() {
-    if (!state.me) return requireLoginCard("登录进入 Gnothworks 开发者发布台", "任何 GoutouStdio 账号都可创建游戏、上传构建包、管理通道与成就，并提交上架审核。");
+    if (!isAdmin()) return switchTab("store");
     root.textContent = "";
 
-    var listHost = el("div", { style: "display:grid;gap:.85rem" });
+    var listHost = el("div", { class: "gnoth-rows" });
+    var countEl = el("span", { class: "small muted", text: "加载中…" });
     root.append(
       el("div", { class: "gnoth-bar" },
-        el("div", { class: "gnoth-bar-left" }, el("span", { class: "small muted", text: "管理你的 Gnoth 游戏、版本构建、分块分发、成就与激活码" })),
+        el("div", { class: "gnoth-bar-left" }, countEl),
         el("div", { class: "gnoth-bar-right" },
           el("button", { type: "button", class: "btn btn-primary", onclick: function () { openCreateAppModal(load); } }, icon("plus"), "新建游戏 / 应用"),
         ),
@@ -981,6 +1102,7 @@
     function load() {
       GS.api("GET", "/api/gnoth/v1/dev/apps").then(function (d) {
         state.devApps = d.apps || [];
+        countEl.textContent = "共 " + state.devApps.length + " 个应用";
         listHost.textContent = "";
         if (!d.apps.length) {
           listHost.append(el("div", { class: "box" }, el("div", { class: "blankslate" },
@@ -991,16 +1113,16 @@
           return;
         }
         d.apps.forEach(function (app) {
-          listHost.append(el("div", { class: "gnoth-card" },
-            el("div", { class: "gnoth-card-head" },
+          var thumb = coverNode(app, "gnoth-row-thumb");
+          listHost.append(el("div", { class: "gnoth-row" },
+            thumb,
+            el("div", { class: "gnoth-row-main" },
+              el("div", { class: "row" }, el("strong", { text: app.title }), statusBadge(app.status)),
+              el("span", { class: "small muted", text: "#" + app.id + " · " + app.slug + " · " + fmtPrice(app.effectivePriceCents, app.currency) + " · " + app.stats.owners + " 人拥有" + (app.reviewNote ? " · 审核备注：" + app.reviewNote : "") }),
+            ),
+            el("div", { class: "gnoth-row-acts" },
               el("div", { class: "row" },
-                el("strong", { text: app.title }),
-                badge("#" + app.id + " · " + app.slug),
-                statusBadge(app.status),
-                badge(fmtPrice(app.effectivePriceCents, app.currency)),
-              ),
-              el("div", { class: "row" },
-                el("button", { type: "button", class: "btn btn-sm btn-primary", text: "管理版本 / 成就 / Key", onclick: function () { openDevAppModal(app, load); } }),
+                el("button", { type: "button", class: "btn btn-sm btn-primary", text: "管理", onclick: function () { openDevAppModal(app, load); } }),
                 app.status === "draft" ? el("button", {
                   type: "button", class: "btn btn-sm", text: state.me.role === "admin" ? "直接上架" : "提交审核",
                   onclick: function () {
@@ -1012,7 +1134,6 @@
                 }) : null,
               ),
             ),
-            el("div", { class: "small muted", text: "通道数：" + app.channels.length + " · 拥有人数：" + app.stats.owners + " · 密钥前缀：" + (app.appSecretPrefix || "—") + (app.reviewNote ? " · 审核备注：" + app.reviewNote : "") }),
           ));
         });
       }).catch(fail);
@@ -1071,8 +1192,8 @@
         close();
         if (onCreated) onCreated();
         GS.dialog({
-          title: "应用创建成功 · 请妥善保存 App Secret",
-          text: "AppID: " + r.app.id + " | 游戏服务端密钥（仅显示这一次，用于验签 Session Ticket 与服务端解锁成就）：" + r.appSecret,
+          title: "应用已创建",
+          text: "AppID: " + r.app.id + "。游戏服务端密钥（用于验签 Session Ticket 与服务端解锁成就）：" + r.appSecret + "。之后在「发布台 → 管理 → 基本信息」里随时可以再次查看。",
           confirm: "复制密钥",
         }).then(function (ok) { if (ok) copyText(r.appSecret, "App Secret 已复制"); });
       }).catch(fail).finally(done);
@@ -1085,7 +1206,30 @@
     dlg.setAttribute("data-lenis-prevent", "");
     function close() { dlg.close(); dlg.remove(); if (onRefresh) onRefresh(); }
 
-    var body = el("div", { class: "dialog-body", style: "display:grid;gap:1rem;max-height:76dvh;overflow-y:auto" });
+    var body = el("div", { class: "dialog-body gnoth-modal-body" });
+    var PANES = [["info", "基本信息"], ["builds", "版本分发"], ["keys", "激活码"], ["ach", "成就"]];
+    var panes = {};
+    var tabBar = el("div", { class: "gnoth-subtabs", role: "tablist" }, el("span", { class: "gnoth-subtabs-ink", "aria-hidden": "true" }));
+    PANES.forEach(function (pn, idx) {
+      panes[pn[0]] = el("div", { class: "gnoth-pane", role: "tabpanel", hidden: idx !== 0 });
+      var b = el("button", { type: "button", role: "tab", class: "gnoth-subtab", "aria-selected": String(idx === 0), text: pn[1] });
+      b.addEventListener("click", function () { showPane(pn[0], b); });
+      tabBar.append(b);
+      body.append(panes[pn[0]]);
+    });
+    function placeInk(btn, instant) {
+      var ink = tabBar.querySelector(".gnoth-subtabs-ink");
+      if (!btn || !ink) return;
+      if (instant) ink.classList.add("no-anim");
+      ink.style.width = btn.offsetWidth + "px";
+      ink.style.transform = "translateX(" + btn.offsetLeft + "px)";
+      if (instant) { void ink.offsetWidth; ink.classList.remove("no-anim"); }
+    }
+    function showPane(key, btn) {
+      Array.prototype.forEach.call(tabBar.querySelectorAll(".gnoth-subtab"), function (t) { t.setAttribute("aria-selected", String(t === btn)); });
+      Object.keys(panes).forEach(function (k) { panes[k].hidden = k !== key; });
+      placeInk(btn);
+    }
 
     // A. 上传封面 + 轮换密钥
     var coverInput = el("input", { type: "file", accept: "image/jpeg,image/png,image/webp", hidden: true });
@@ -1099,21 +1243,69 @@
       }).then(function () { GS.toast("封面已更新"); }).catch(fail).finally(function () { done(); coverInput.value = ""; });
     });
 
+    // App Secret：加密保存，随时可以再次查看
+    var secretVal = null;
+    var secretCode = el("code", { class: "gnoth-secret", text: (app.appSecretPrefix || "gnoth_sk_").replace(/…$/, "") + "••••••••••••••••" });
+    var showBtn = el("button", { type: "button", class: "btn btn-sm", text: "显示" });
+    var copyBtn = el("button", { type: "button", class: "btn btn-sm" }, icon("copy"), "复制");
+    function fetchSecret() {
+      if (secretVal) return Promise.resolve(secretVal);
+      return GS.api("GET", "/api/gnoth/v1/dev/apps/" + app.id + "/secret").then(function (r) { secretVal = r.appSecret; return secretVal; });
+    }
+    showBtn.addEventListener("click", function () {
+      if (secretCode.classList.contains("is-shown")) {
+        secretCode.classList.remove("is-shown");
+        secretCode.textContent = (app.appSecretPrefix || "gnoth_sk_").replace(/…$/, "") + "••••••••••••••••";
+        showBtn.textContent = "显示";
+        return;
+      }
+      fetchSecret().then(function (v) {
+        secretCode.textContent = v;
+        secretCode.classList.add("is-shown");
+        showBtn.textContent = "隐藏";
+      }).catch(fail);
+    });
+    copyBtn.addEventListener("click", function () {
+      fetchSecret().then(function (v) { copyText(v, "App Secret 已复制"); }).catch(fail);
+    });
     var rotBtn = el("button", {
-      type: "button", class: "btn btn-sm", text: "轮换 App Secret",
+      type: "button", class: "btn btn-sm btn-danger", text: "轮换",
       onclick: function () {
-        GS.api("POST", "/api/gnoth/v1/dev/apps/" + app.id + "/secret/rotate", {}).then(function (r) {
-          copyText(r.appSecret, "新密钥已生成并复制：" + r.appSecretPrefix);
+        GS.dialog({ title: "轮换 App Secret？", text: "旧密钥会立即失效，游戏服务端需要换成新密钥。", confirm: "轮换", danger: true }).then(function (ok) {
+          if (!ok) return;
+          return GS.api("POST", "/api/gnoth/v1/dev/apps/" + app.id + "/secret/rotate", {}).then(function (r) {
+            secretVal = r.appSecret;
+            app.appSecretPrefix = r.appSecretPrefix;
+            secretCode.textContent = r.appSecret;
+            secretCode.classList.add("is-shown");
+            showBtn.textContent = "隐藏";
+            GS.toast("已换成新密钥");
+          });
         }).catch(fail);
       },
     });
-    body.append(el("div", { class: "gnoth-kv" },
+    panes.info.append(
       coverInput,
-      el("div", { class: "gnoth-kv-row" },
-        el("strong", { text: "AppID #" + app.id + " · " + app.slug }),
-        el("div", { class: "row" }, coverBtn, rotBtn),
+      el("dl", { class: "gnoth-facts" },
+        el("dt", { text: "AppID" }), el("dd", null, el("code", { text: String(app.id) })),
+        el("dt", { text: "标识" }), el("dd", null, el("code", { text: app.slug })),
+        el("dt", { text: "状态" }), el("dd", null, statusBadge(app.status)),
+        el("dt", { text: "售价" }), el("dd", { text: fmtPrice(app.effectivePriceCents, app.currency) }),
+        el("dt", { text: "拥有人数" }), el("dd", { text: String(app.stats ? app.stats.owners : 0) }),
       ),
-    ));
+      el("div", { class: "gnoth-kv" },
+        el("div", { class: "gnoth-kv-row" },
+          el("strong", { text: "App Secret" }),
+          el("span", { class: "small muted", text: "游戏服务端用它验签 Session Ticket、解锁成就" }),
+        ),
+        el("div", { class: "gnoth-secret-row" }, secretCode, el("div", { class: "row" }, showBtn, copyBtn, rotBtn)),
+        app.appSecretRevealable === false ? el("span", { class: "small muted", text: "这个密钥是旧版本生成的，只存了哈希，无法再显示；轮换一次后就能随时查看。" }) : null,
+      ),
+      el("div", { class: "gnoth-kv-row" },
+        el("span", { class: "small muted", text: "封面图建议 16:9，JPEG / PNG / WebP，6MB 以内" }),
+        coverBtn,
+      ),
+    );
 
     // B. 单包构建上传
     var verI = el("input", { placeholder: "版本号（如 1.0.0）" });
@@ -1159,8 +1351,9 @@
         loadBuilds();
       }).catch(fail).finally(done);
     });
-    body.append(el("div", { class: "gnoth-kv" },
-      el("strong", { text: "版本分发与通道（支持 Range 断点续传 & Wharf 分块 API）" }),
+    panes.builds.append(el("div", { class: "gnoth-kv" },
+      el("strong", { text: "上传新版本" }),
+      el("span", { class: "small muted", text: "支持 Range 断点续传；大型游戏可用 Wharf 分块 API 增量上传" }),
       el("div", { class: "gnoth-form-grid" }, verI, platSel, chI, execI),
       el("div", { class: "row" }, pkgFileI, upBuildBtn),
       buildsHost,
@@ -1225,13 +1418,18 @@
           badge("可用 " + (s.unused || 0), "accent"),
           badge("已兑完 " + (s.redeemed || 0), "success"),
           badge("累计兑换 " + (s.totalRedemptions || 0)),
-          s.revoked ? badge("已作废 " + s.revoked, "danger") : null,
+          s.revoked ? badge("已作废 " + s.revoked, "danger") : "",
         );
 
         batchesHost.textContent = "";
         (d.batches || []).slice(0, 8).forEach(function (b) {
           var pct = b.capacityTotal > 0 ? Math.min(100, Math.round((b.usesTotal / b.capacityTotal) * 100)) : 0;
+          var exportBtn = el("button", {
+            type: "button", class: "btn btn-sm", text: "导出",
+            onclick: function () { exportBatch("/api/gnoth/v1/dev/apps/" + app.id + "/keys/batches/" + b.id + "/export", keyExportHost); },
+          });
           var revokeActs = b.status === "active" ? el("div", { class: "row" },
+            exportBtn,
             el("button", {
               type: "button", class: "btn btn-sm", text: "作废（仅禁新用）",
               onclick: function () {
@@ -1254,7 +1452,7 @@
                 }).catch(fail);
               },
             }),
-          ) : badge("批次已作废" + (b.revokeReason ? "：" + b.revokeReason : ""), "danger");
+          ) : el("div", { class: "row" }, exportBtn, badge("批次已作废" + (b.revokeReason ? "：" + b.revokeReason : ""), "danger"));
 
           batchesHost.append(el("div", { class: "gnoth-kv", style: "background:var(--pg-bg-raised)" },
             el("div", { class: "gnoth-kv-row" },
@@ -1279,10 +1477,24 @@
           keysHost.append(el("span", { class: "small muted", text: "当前筛选条件下暂无激活码记录。" }));
           return;
         }
-        d.keys.slice(0, 15).forEach(function (k) {
-          keysHost.append(el("div", { class: "gnoth-kv-row" },
+        d.keys.slice(0, 30).forEach(function (k) {
+          var codeEl = el("code", { class: "gnoth-keycode", text: k.hint });
+          var revealBtn = k.revealable ? el("button", {
+            type: "button", class: "btn btn-sm btn-invisible", text: "显示",
+            onclick: function () {
+              if (codeEl.dataset.full) { copyText(codeEl.dataset.full, "已复制激活码"); return; }
+              GS.api("GET", "/api/gnoth/v1/dev/apps/" + app.id + "/keys/" + k.id + "/code").then(function (r) {
+                codeEl.textContent = r.code;
+                codeEl.dataset.full = r.code;
+                codeEl.classList.add("is-shown");
+                revealBtn.textContent = "复制";
+              }).catch(fail);
+            },
+          }) : null;
+          keysHost.append(el("div", { class: "gnoth-kv-row gnoth-key-row" },
             el("div", { class: "row" },
-              el("code", { text: k.hint }),
+              codeEl,
+              revealBtn,
               badge(k.keyTypeLabel),
               k.batchName ? el("span", { class: "small muted", text: k.batchName }) : null,
             ),
@@ -1349,9 +1561,9 @@
       }).catch(fail).finally(done);
     });
 
-    body.append(el("div", { class: "gnoth-kv" },
+    panes.keys.append(el("div", { class: "gnoth-kv" },
       el("div", { class: "gnoth-kv-row" },
-        el("strong", { text: "CD-Key 批次与密钥治理（XXXX-XXXX-XXXX-XXXX · Luhn mod-32）" }),
+        el("strong", { text: "签发激活码" }),
         keySummaryHost,
       ),
       el("div", { class: "gnoth-form-grid" }, batchNameI, keyTypeSel, keyCountI, expDaysI),
@@ -1374,7 +1586,7 @@
         ),
       ),
       el("div", { class: "gnoth-kv-row" },
-        el("span", { class: "small muted", text: "最近密钥明细（脱敏）" }),
+        el("span", { class: "small muted", text: "激活码明细（点「显示」查看完整激活码）" }),
         statusFilterSel,
       ),
       keysHost,
@@ -1400,20 +1612,22 @@
         achDescI.value = "";
       }).catch(fail);
     });
-    body.append(el("div", { class: "gnoth-kv" },
-      el("strong", { text: "成就配置（Steamworks Achievements）" }),
+    panes.ach.append(el("div", { class: "gnoth-kv" },
+      el("strong", { text: "添加或更新成就" }),
       el("div", { class: "gnoth-form-grid" }, achKeyI, achNameI),
       el("div", { class: "row" }, el("div", { class: "grow" }, achDescI), addAchBtn),
     ));
 
     dlg.append(
-      el("header", null, icon("gear"), el("span", { class: "grow", text: "管理应用：" + app.title })),
+      el("header", null, icon("gear"), el("span", { class: "grow", text: app.title })),
+      tabBar,
       body,
       el("footer", null, el("button", { type: "button", class: "btn btn-primary", text: "完成", onclick: close })),
     );
     document.body.appendChild(dlg);
     dlg.addEventListener("cancel", function (e) { e.preventDefault(); close(); });
     dlg.showModal();
+    placeInk(tabBar.querySelector(".gnoth-subtab"), true);
     loadBuilds();
     loadKeys();
   }
@@ -1598,6 +1812,10 @@
                 ),
                 b.status === "active"
                   ? el("div", { class: "row" },
+                    el("button", {
+                      type: "button", class: "btn btn-sm", text: "导出",
+                      onclick: function () { exportBatch("/api/gnoth/v1/admin/keys/batches/" + b.id + "/export", admExportHost); },
+                    }),
                     el("button", {
                       type: "button", class: "btn btn-sm", text: "作废未用",
                       onclick: function () {

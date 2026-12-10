@@ -444,6 +444,9 @@ add("gnoth_cdkeys", "uses_count", "INTEGER NOT NULL DEFAULT 0");
 add("gnoth_cdkeys", "expires_at", "INTEGER");
 add("gnoth_cdkeys", "revoked_at", "INTEGER");
 add("gnoth_cdkeys", "revoke_reason", "TEXT NOT NULL DEFAULT ''");
+// 可再次查看：明文加密保存（见 server/gnoth/vault.js）
+add("gnoth_cdkeys", "code_enc", "TEXT");
+add("gnoth_apps", "app_secret_enc", "TEXT");
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_gnoth_cdkeys_batch ON gnoth_cdkeys(batch_id, id DESC);
   UPDATE gnoth_cdkeys SET uses_count = 1 WHERE redeemed_at IS NOT NULL AND uses_count = 0;
