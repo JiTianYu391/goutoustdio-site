@@ -1,0 +1,104 @@
+name: Gnoth 客户端打包
+
+# 推送 gnoth-client 分支：三平台各打一遍，安装包作为构建产物上传（不公开发布）
+# 推送 gnoth-v* 标签：额外创建 GitHub Release，下载页按固定文件名直接链到这里
+on:
+  push:
+    branches: [gnoth-client]
+    tags: ["gnoth-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gnoth-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            args: "--bundles nsis,msi"
+          - os: ubuntu-22.04
+            name: linux
+            args: "--bundles deb,appimage"
+          - os: macos-latest
+            name: macos
+            args: "--target universal-apple-darwin --bundles dmg"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux 依赖
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: 安装 Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: 打包
+        working-directory: src-tauri
+        run: cargo tauri build ${{ matrix.args }}
+
+      - name: 整理成固定文件名
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          T=src-tauri/target
+          case "${{ matrix.name }}" in
+            windows)
+              cp $T/release/bundle/nsis/*.exe dist/Gnoth-windows-x64-setup.exe
+              cp $T/release/bundle/msi/*.msi dist/Gnoth-windows-x64.msi ;;
+            linux)
+              cp $T/release/bundle/deb/*.deb dist/Gnoth-linux-amd64.deb
+              cp $T/release/bundle/appimage/*.AppImage dist/Gnoth-linux-amd64.AppImage ;;
+            macos)
+              cp $T/universal-apple-darwin/release/bundle/dmg/*.dmg dist/Gnoth-macos-universal.dmg ;;
+          esac
+          cd dist && (sha256sum * 2>/dev/null || shasum -a 256 *) | tee SHA256SUMS-${{ matrix.name }}.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gnoth-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/gnoth-v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: 合并校验和
+        run: cd dist && cat SHA256SUMS-*.txt > SHA256SUMS.txt && rm SHA256SUMS-*.txt && ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Gnoth 客户端 ${{ github.ref_name }}
+          files: dist/*
+          body: |
+            Gnoth 桌面客户端。下载页：https://goutoustdio.top/gnoth/download
+
+            - Windows：Gnoth-windows-x64-setup.exe（推荐）或 .msi
+            - macOS：Gnoth-macos-universal.dmg（Intel 和 Apple 芯片通用）
+            - Linux：Gnoth-linux-amd64.deb 或 .AppImage
+
+            文件校验值见 SHA256SUMS.txt。

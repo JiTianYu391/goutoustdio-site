@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Gnoth",
+  "version": "0.1.0",
+  "identifier": "top.goutoustdio.gnoth",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Gnoth",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 620,
+        "center": true,
+        "backgroundColor": "#0b0f1a"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: gimg: http://gimg.localhost https: http:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost wss: ws: https: http:; script-src 'self'"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["gnoth"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage", "nsis", "msi", "dmg", "app"],
+    "category": "Game",
+    "shortDescription": "Gnoth 游戏平台",
+    "longDescription": "Gnoth 桌面客户端：商店、游戏库、下载、云存档、成就和好友。",
+    "publisher": "GoutouStdio",
+    "homepage": "https://goutoustdio.top/gnoth/download",
+    "copyright": "© 2022–2026 GoutouStdio",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "section": "games",
+        "depends": []
+      }
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "languages": ["SimpChinese", "English"], "displayLanguageSelector": false }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}
