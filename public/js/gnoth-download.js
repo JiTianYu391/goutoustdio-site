@@ -14,7 +14,7 @@
   };
   var STEPS = {
     windows: "运行下载好的 Gnoth-windows-x64-setup.exe，按提示完成安装。",
-    macos: "打开 .dmg，把 Gnoth 拖进「应用程序」文件夹。第一次打开时在 Finder 里右键选「打开」。",
+    macos: "打开 .dmg，把 Gnoth 拖进「应用程序」文件夹。第一次打开被拦住时，到「系统设置 › 隐私与安全性」里点「仍要打开」。",
     linux: "在终端运行 sudo apt install ./Gnoth-linux-amd64.deb，或给 AppImage 加上可执行权限后直接运行。",
   };
 
