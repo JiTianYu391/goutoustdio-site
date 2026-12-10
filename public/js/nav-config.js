@@ -48,6 +48,12 @@
             { label: "PySpOS 版本历史", href: "/ota/releases.html", desc: "全部发布记录与变更日志", icon: "#i-clock" },
           ],
         },
+        {
+          title: "Gnoth",
+          items: [
+            { label: "Gnoth 客户端", href: "/gnoth/download", desc: "Windows、macOS、Linux 桌面版", icon: "#i-play" },
+          ],
+        },
       ],
     },
     {

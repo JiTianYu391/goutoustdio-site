@@ -142,7 +142,15 @@ app.get("/docs/:page", (req, res, next) => {
 });
 
 const page = (file) => (_req, res) => res.sendFile(path.join(pub, file));
-for (const p of ["login", "register", "account", "verify", "forgot", "reset", "admin"]) app.get(`/${p}`, page(`${p}.html`));
+for (const p of ["login", "register", "account", "verify", "forgot", "reset"]) app.get(`/${p}`, page(`${p}.html`));
+// 管理后台页面本身也只给管理员：未登录去登录页，普通用户回首页（API 另有 needAdmin）
+app.get(["/admin", "/admin.html"], (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!req.user) return res.redirect(302, "/login?next=%2Fadmin");
+  if (req.user.role !== "admin") return res.redirect(302, "/");
+  res.sendFile(path.join(pub, "admin.html"));
+});
+app.get("/gnoth/download", page("gnoth-download.html"));
 app.get(["/game", "/game/"], page("game/index.html"));
 app.get(["/gnoth", "/gnoth/:tab"], page("gnoth.html"));
 app.get(["/exam", "/exam/:tab"], page("exam.html"));

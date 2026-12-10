@@ -1,7 +1,7 @@
 // Gnoth CD-Key 激活码全生命周期系统：
 // 参照 Steamworks Keys & Packages / GOG / Epic Games 成熟实践：
 // - 标准 4×4 格式 XXXX-XXXX-XXXX-XXXX：32 位防混淆字符集（剔除 0/O/1/I）+ 15 位 CSPRNG 载荷 + 第 16 位 Luhn mod-32 校验位
-// - 零明文落库（仅存 SHA-256 哈希 + 脱敏 hint XXXX-****-****-XXXX，明文仅生成时返回一次并支持 CSV 导出）
+// - 兑换校验只用 SHA-256 哈希；明文另以 AES-256-GCM 加密保存（vault.js），管理员可随时再次查看 / 导出
 // - 批次治理与 Steamworks 密钥类型：standard（正式发行）/ beta_override（测试覆盖）/ promo（活动多人公码）/ dev_comp（内部 QA）
 // - 支持开发者与平台管理员签发、主游戏 + DLC 捆绑激活、孤儿 DLC 主体前置校验（未拥有本体不消耗激活码）
 // - 两步兑换：POST /keys/preview 预览校验 -> POST /keys/redeem 原子事务入库 + 兑换凭证记录
@@ -16,6 +16,7 @@ import {
   appSummaryDto, getActiveEntitlement, grantEntitlement,
   requireAppManager, requireGnothAdmin, requireGnothUser, resolveApp, safeJson, sha256,
 } from "./auth.js";
+import { openSecret, sealSecret } from "./vault.js";
 
 export const KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 chars，剔除 0/O/1/I
 const KEY_ALPHA_MAP = new Map([...KEY_ALPHABET].map((ch, idx) => [ch, idx]));
@@ -410,8 +411,8 @@ function issueKeyBatch({ app, actor, body }) {
     `).run(app.id, batchName, keyType, JSON.stringify(extraAppIds), maxUses, count, expiresAt, actor.id, ts).lastInsertRowid);
 
     const ins = db.prepare(`
-      INSERT INTO gnoth_cdkeys (app_id, batch_id, code_hash, code_hint, batch_note, key_type, max_uses, uses_count, expires_at, created_by, created_at)
-      VALUES (?,?,?,?,?,?,?,0,?,?,?)
+      INSERT INTO gnoth_cdkeys (app_id, batch_id, code_hash, code_hint, code_enc, batch_note, key_type, max_uses, uses_count, expires_at, created_by, created_at)
+      VALUES (?,?,?,?,?,?,?,?,0,?,?,?)
     `);
 
     for (let i = 0; i < count; i++) {
@@ -430,7 +431,7 @@ function issueKeyBatch({ app, actor, body }) {
         }
         hint = maskCdKey(plain, "standard");
       }
-      ins.run(app.id, batchId, sha256(norm), hint, batchName, keyType, maxUses, expiresAt, actor.id, ts);
+      ins.run(app.id, batchId, sha256(norm), hint, sealSecret(plain, "cdkey"), batchName, keyType, maxUses, expiresAt, actor.id, ts);
       created.push(plain);
       csvLines.push([
         plain, hint, app.id, app.title, keyType, maxUses, expiresAt ? new Date(expiresAt).toISOString() : "", batchName,
@@ -461,6 +462,37 @@ function issueKeyBatch({ app, actor, body }) {
         createdAt: ts,
       },
       keys: created,
+      csv: csvLines.join("\n"),
+    },
+  };
+}
+
+/** 重新导出批次明文（scopeAppId 为 null 时管理员可跨应用） */
+function exportBatch(batchId, scopeAppId) {
+  const batch = db.prepare("SELECT * FROM gnoth_cdkey_batches WHERE id=?").get(batchId);
+  if (!batch || (scopeAppId && batch.app_id !== scopeAppId)) return { status: 404, error: "批次不存在" };
+  const app = db.prepare("SELECT id, title FROM gnoth_apps WHERE id=?").get(batch.app_id);
+  const rows = db.prepare("SELECT * FROM gnoth_cdkeys WHERE batch_id=? ORDER BY id ASC").all(batch.id);
+  const keys = [];
+  const csvLines = ["code,hint,app_id,app_title,key_type,max_uses,uses,status,expires_at,batch_name"];
+  let missing = 0;
+  for (const k of rows) {
+    const code = openSecret(k.code_enc, "cdkey");
+    if (!code) missing += 1;
+    const st = keyStatusOf(k, batch);
+    keys.push({ id: k.id, code: code || null, hint: k.code_hint, status: st, usesCount: Number(k.uses_count) || 0, maxUses: k.max_uses });
+    const exp = k.expires_at || batch.expires_at;
+    csvLines.push([
+      code || "", k.code_hint, batch.app_id, app?.title || "", k.key_type, k.max_uses, Number(k.uses_count) || 0, st,
+      exp ? new Date(exp).toISOString() : "", batch.name,
+    ].map(csvEscape).join(","));
+  }
+  return {
+    status: 200,
+    payload: {
+      batch: { id: batch.id, appId: batch.app_id, appTitle: app?.title || "", name: batch.name, keyType: batch.key_type },
+      keys,
+      missingPlaintext: missing,
       csv: csvLines.join("\n"),
     },
   };
@@ -880,6 +912,7 @@ export function createKeysRouter() {
           batchId: k.batch_id || null,
           batchName: b?.name || k.batch_note || "",
           hint: k.code_hint,
+          revealable: Boolean(k.code_enc),
           keyType: k.key_type,
           keyTypeLabel: KEY_TYPE_LABELS[k.key_type] || k.key_type,
           status: st,
@@ -905,6 +938,25 @@ export function createKeysRouter() {
     const out = issueKeyBatch({ app: req.gnothApp, actor: req.gnothAuth.user, body: req.body });
     if (out.error) return res.status(out.status).json({ error: out.error });
     res.status(out.status).json(out.payload);
+  });
+
+  // ================= 随时再次查看单个激活码明文 =================
+  r.get("/dev/apps/:appId/keys/:keyId/code", requireGnothUser(), requireAppManager, (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const row = db.prepare("SELECT id, code_enc FROM gnoth_cdkeys WHERE id=? AND app_id=?")
+      .get(Number(req.params.keyId), req.gnothApp.id);
+    if (!row) return res.status(404).json({ error: "激活码不存在" });
+    const code = openSecret(row.code_enc, "cdkey");
+    if (!code) return res.status(404).json({ error: "这枚激活码是旧版本签发的，只保存了哈希，无法找回明文", errorCode: "CODE_NOT_STORED" });
+    res.json({ id: row.id, code });
+  });
+
+  // ================= 随时重新导出整个批次（含明文） =================
+  r.get("/dev/apps/:appId/keys/batches/:batchId/export", requireGnothUser(), requireAppManager, (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const out = exportBatch(Number(req.params.batchId), req.gnothApp.id);
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    res.json(out.payload);
   });
 
   // ================= 开发者后台：客服单码查询（Steamworks Query CD Key） =================
@@ -996,6 +1048,13 @@ export function createKeysRouter() {
     const out = issueKeyBatch({ app, actor: req.gnothAuth.user, body: req.body });
     if (out.error) return res.status(out.status).json({ error: out.error });
     res.status(out.status).json(out.payload);
+  });
+
+  r.get("/admin/keys/batches/:batchId/export", requireGnothUser(), requireGnothAdmin, (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const out = exportBatch(Number(req.params.batchId), null);
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    res.json(out.payload);
   });
 
   r.post("/admin/keys/lookup", requireGnothUser(), requireGnothAdmin, (req, res) => {

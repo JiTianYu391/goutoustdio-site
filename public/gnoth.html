@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>Gnoth 平台后端与开发者控制台 · GoutouStdio</title>
+  <title>Gnoth · GoutouStdio 游戏平台</title>
   <meta name="description" content="为 Gnoth 原生桌面/移动游戏平台提供 GoutouStdio 账号授权、商店目录、游戏库、分块更新分发、云存档、成就统计与好友在线状态后端服务。">
   <!-- head:start -->
   <link rel="stylesheet" href="/css/tokens.css?v=87f53e71">
@@ -11,7 +11,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23d97757'/%3E%3Ctext x='32' y='44' font-size='34' font-weight='700' text-anchor='middle' fill='%23faf9f5' font-family='Georgia,serif'%3EG%3C/text%3E%3C/svg%3E">
   <!-- head:end -->
   <link rel="stylesheet" href="/css/auth.css">
-  <link rel="stylesheet" href="/css/gnoth.css">
+  <link rel="stylesheet" href="/css/gnoth.css?v=2">
 </head>
 <body>
   <!-- chrome:start -->
@@ -54,48 +54,50 @@
   <script src="/js/nav-config.js"></script>
   <!-- chrome:end -->
 
-  <main id="main" class="ui">
-    <section class="gnoth-topbar">
-      <div class="container gnoth-topbar-inner">
-        <div class="gnoth-brand">
-          <div class="gnoth-title-row">
-            <h1>Gnoth 平台供给中心</h1>
-            <span class="label ui-soft-accent">Native App Backend · v1</span>
+  <main id="main" class="ui gnoth-app">
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-g-store" viewBox="0 0 24 24"><path d="M4 9.5L5.5 4h13L20 9.5"/><path d="M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5.5 12v8h13v-8M10 20v-4.5h4V20"/></symbol>
+      <symbol id="i-g-library" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+      <symbol id="i-g-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l2 2"/></symbol>
+      <symbol id="i-g-friends" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.6-3.3 3.2-5 6.5-5s5.9 1.7 6.5 5"/><circle cx="17" cy="9.5" r="2.5"/><path d="M17.5 14.5c2.2.3 3.6 1.9 4 4.5"/></symbol>
+      <symbol id="i-g-dev" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"/></symbol>
+      <symbol id="i-g-review" viewBox="0 0 24 24"><path d="M12 3.5l7 2.5v5.5c0 4.2-3 7.4-7 9-4-1.6-7-4.8-7-9V6z"/><path d="M8.8 12l2.4 2.4 4-4.4"/></symbol>
+      <symbol id="i-g-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0z"/><path d="M12 17v4"/></symbol>
+      <symbol id="i-g-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></symbol>
+      <symbol id="i-g-win" viewBox="0 0 24 24"><path d="M3.5 5.8l7-1v6.7h-7zM12 4.6l8.5-1.1v8H12zM3.5 12.5h7v6.7l-7-1zM12 12.5h8.5v8L12 19.4z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-g-linux" viewBox="0 0 24 24"><path d="M12 3.5c-2 0-3.2 1.7-3.2 4 0 1.2.2 2-.6 3.3-1 1.6-2.7 3.6-2.7 6 0 .9.3 1.6.8 2.1M12 3.5c2 0 3.2 1.7 3.2 4 0 1.2-.2 2 .6 3.3 1 1.6 2.7 3.6 2.7 6 0 .9-.3 1.6-.8 2.1"/><path d="M6.3 18.9c1.2.4 2.3 1.6 3.4 1.6h4.6c1.1 0 2.2-1.2 3.4-1.6"/><circle cx="10.6" cy="7.6" r=".5"/><circle cx="13.4" cy="7.6" r=".5"/></symbol>
+      <symbol id="i-g-mac" viewBox="0 0 24 24"><path d="M15.6 3.2c.1 1.1-.3 2.2-1 3-.7.8-1.7 1.3-2.7 1.2-.1-1.1.4-2.2 1-2.9.7-.8 1.8-1.3 2.7-1.3zM19 16.6c-.5 1.1-.7 1.6-1.4 2.6-.9 1.4-2.2 3.1-3.8 3.1-1.4 0-1.8-.9-3.7-.9s-2.3.9-3.7.9c-1.6 0-2.8-1.6-3.7-3-2.5-3.9-2.8-8.4-1.2-10.8 1.1-1.7 2.9-2.7 4.5-2.7 1.7 0 2.8.9 4.2.9 1.4 0 2.2-.9 4.2-.9 1.5 0 3 .8 4.2 2.2-3.7 2-3.1 7.3.4 8.6z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-g-android" viewBox="0 0 24 24"><path d="M6 10.5h12v7a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 17.5z"/><path d="M6 9.5a6 6 0 0 1 12 0zM8.5 4.5l1 1.7M15.5 4.5l-1 1.7M9.5 19v2.5M14.5 19v2.5M4 11v5M20 11v5"/></symbol>
+    </svg>
+    <div class="container gnoth-layout">
+      <aside class="gnoth-side" aria-label="Gnoth 导航">
+        <a class="gnoth-logo" href="/gnoth"><span class="gnoth-logo-mark" aria-hidden="true">G</span><span>Gnoth</span></a>
+        <nav class="gnoth-nav" id="gnoth-nav" aria-label="Gnoth 功能">
+          <span class="gnoth-nav-indicator" id="gnoth-nav-indicator" aria-hidden="true"></span>
+          <button type="button" class="gnoth-nav-item" data-tab="store" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-g-store"/></svg><span>商店</span></button>
+          <button type="button" class="gnoth-nav-item" data-tab="library" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-library"/></svg><span>游戏库</span></button>
+          <button type="button" class="gnoth-nav-item" data-tab="redeem" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-key"/></svg><span>兑换激活码</span></button>
+          <button type="button" class="gnoth-nav-item" data-tab="social" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-friends"/></svg><span>好友</span></button>
+          <div class="gnoth-nav-admin" id="gnoth-admin-nav" hidden>
+            <div class="gnoth-nav-label">管理</div>
+            <button type="button" class="gnoth-nav-item" data-tab="dev" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-dev"/></svg><span>发布台</span></button>
+            <button type="button" class="gnoth-nav-item" data-tab="admin" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-review"/></svg><span>审核与总览</span></button>
+            <button type="button" class="gnoth-nav-item" data-tab="connect" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-plug"/></svg><span>对接信息</span></button>
           </div>
-          <p class="gnoth-sub">为 Gnoth 原生客户端与入驻游戏提供 GoutouStdio 账号 OAuth 2.0 / 设备码、游戏分发、云存档、成就统计与好友在线服务</p>
-        </div>
-        <div class="gnoth-top-actions" id="gnoth-top-actions">
-          <a class="btn btn-sm" href="/docs/gnoth">客户端接入文档</a>
-          <a class="btn btn-sm" href="/.well-known/gnoth-configuration" target="_blank" rel="noopener">发现配置 JSON</a>
-        </div>
-      </div>
-    </section>
-
-    <section class="gnoth-workspace">
-      <div class="container">
-        <div class="gnoth-shell">
-          <aside class="gnoth-sidebar" aria-label="Gnoth 功能导航">
-            <div class="gnoth-nav-group">
-              <div class="gnoth-nav-label">玩家视图</div>
-              <button type="button" class="gnoth-nav-item" data-tab="store" aria-selected="true">商店目录</button>
-              <button type="button" class="gnoth-nav-item" data-tab="library" aria-selected="false">我的游戏库</button>
-              <button type="button" class="gnoth-nav-item" data-tab="redeem" aria-selected="false">激活码兑换</button>
-              <button type="button" class="gnoth-nav-item" data-tab="social" aria-selected="false">好友与在线</button>
-            </div>
-            <div class="gnoth-nav-group">
-              <div class="gnoth-nav-label">Gnothworks 开发者</div>
-              <button type="button" class="gnoth-nav-item" data-tab="dev" aria-selected="false">开发者发布台</button>
-              <button type="button" class="gnoth-nav-item" data-tab="connect" aria-selected="false">客户端对接信息</button>
-            </div>
-            <div class="gnoth-nav-group" id="gnoth-admin-nav" hidden>
-              <div class="gnoth-nav-label">平台审核与运维</div>
-              <button type="button" class="gnoth-nav-item" data-tab="admin" aria-selected="false">审核与总览</button>
-            </div>
-          </aside>
-          <div class="gnoth-stage" id="gnoth-root"></div>
-        </div>
-      </div>
-    </section>
+        </nav>
+        <a class="gnoth-side-cta" href="/gnoth/download">
+          <svg class="icon" aria-hidden="true"><use href="#i-g-download"/></svg>
+          <span><strong>下载 Gnoth 客户端</strong><small>Windows · macOS · Linux</small></span>
+        </a>
+      </aside>
+      <section class="gnoth-stage" aria-live="polite">
+        <header class="gnoth-page-head">
+          <h1 id="gnoth-page-title">商店</h1>
+          <p id="gnoth-page-sub"></p>
+        </header>
+        <div class="gnoth-view" id="gnoth-root"></div>
+      </section>
+    </div>
   </main>
 
   <!-- foot:start -->
@@ -157,6 +159,6 @@
   <!-- foot:end -->
   <script src="/js/auth.js"></script>
   <script src="/js/gs.js"></script>
-  <script src="/js/gnoth.js"></script>
+  <script src="/js/gnoth.js?v=2"></script>
 </body>
 </html>

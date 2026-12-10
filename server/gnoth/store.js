@@ -7,7 +7,7 @@ import { getUser, str } from "../util.js";
 import {
   ALLOWED_APP_TYPES, ALLOWED_PLATFORMS, appSummaryDto, canAccessAppContent,
   decodeImageDataUrl, effectivePriceCents, generateAppSecret, getActiveEntitlement,
-  getOwnedDlcIds, grantEntitlement, requireAppManager, requireGnothAdmin,
+  getOwnedDlcIds, grantEntitlement, requireAppManager, requireGnothAdmin, requireGnothDeveloper, revealAppSecret,
   requireGnothUser, resolveApp, safeJson, saveMediaFile, sha256,
   signSessionTicket, verifyAppSecret, verifySessionTicket,
 } from "./auth.js";
@@ -415,7 +415,7 @@ export function createStoreRouter() {
   });
 
   // ================= 开发者后台（Gnothworks Partner） =================
-  r.get("/dev/apps", requireGnothUser(), (req, res) => {
+  r.get("/dev/apps", requireGnothUser(), requireGnothDeveloper, (req, res) => {
     const u = req.gnothAuth.user;
     const rows = u.role === "admin" && req.query.all === "1"
       ? db.prepare("SELECT * FROM gnoth_apps ORDER BY updated_at DESC, id DESC").all()
@@ -423,7 +423,7 @@ export function createStoreRouter() {
     res.json({ apps: rows.map((a) => appSummaryDto(a, { viewerId: u.id, includeSecretMeta: true })) });
   });
 
-  r.post("/dev/apps", requireGnothUser(), (req, res) => {
+  r.post("/dev/apps", requireGnothUser(), requireGnothDeveloper, (req, res) => {
     const u = req.gnothAuth.user;
     const title = str(req.body?.title).trim().slice(0, 80);
     const slug = str(req.body?.slug).trim().toLowerCase();
@@ -457,12 +457,12 @@ export function createStoreRouter() {
     const autoPublish = u.role === "admin" && req.body?.status === "published";
     const status = autoPublish ? "published" : "draft";
     const id = Number(db.prepare(`
-      INSERT INTO gnoth_apps (slug, title, tagline, description, developer_user_id, publisher, app_type, parent_app_id, price_cents, currency, discount_pct, genres_json, platforms_json, status, app_secret_hash, app_secret_prefix, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      INSERT INTO gnoth_apps (slug, title, tagline, description, developer_user_id, publisher, app_type, parent_app_id, price_cents, currency, discount_pct, genres_json, platforms_json, status, app_secret_hash, app_secret_prefix, app_secret_enc, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).run(
       slug, title, tagline, description, u.id, publisher, appType, appType === "dlc" ? parentAppId : null,
       priceCents, currency, discountPct, JSON.stringify(genres), JSON.stringify(platforms.length ? platforms : ["windows"]),
-      status, sec.hash, sec.prefix, ts, ts,
+      status, sec.hash, sec.prefix, sec.sealed, ts, ts,
     ).lastInsertRowid);
 
     grantEntitlement({ userId: u.id, appId: id, source: "developer" });
@@ -518,9 +518,19 @@ export function createStoreRouter() {
 
   r.post("/dev/apps/:appId/secret/rotate", requireGnothUser(), requireAppManager, (req, res) => {
     const sec = generateAppSecret();
-    db.prepare("UPDATE gnoth_apps SET app_secret_hash=?, app_secret_prefix=?, updated_at=? WHERE id=?")
-      .run(sec.hash, sec.prefix, Date.now(), req.gnothApp.id);
+    db.prepare("UPDATE gnoth_apps SET app_secret_hash=?, app_secret_prefix=?, app_secret_enc=?, updated_at=? WHERE id=?")
+      .run(sec.hash, sec.prefix, sec.sealed, Date.now(), req.gnothApp.id);
     res.json({ ok: true, appSecret: sec.raw, appSecretPrefix: sec.prefix });
+  });
+
+  // 随时再次查看 App Secret（仅应用所有者 / 管理员，登录态下）
+  r.get("/dev/apps/:appId/secret", requireGnothUser(), requireAppManager, (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const raw = revealAppSecret(req.gnothApp);
+    if (!raw) {
+      return res.status(404).json({ error: "这个密钥是旧版本生成的，只保存了哈希，无法找回；轮换一次即可得到可随时查看的新密钥", errorCode: "SECRET_NOT_STORED" });
+    }
+    res.json({ appSecret: raw, appSecretPrefix: req.gnothApp.app_secret_prefix || "" });
   });
 
   r.post("/dev/apps/:appId/media", requireGnothUser(), requireAppManager, (req, res) => {

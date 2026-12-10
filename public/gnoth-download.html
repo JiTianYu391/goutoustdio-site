@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>下载 Gnoth 客户端 · Windows、macOS、Linux</title>
+  <meta name="description" content="Gnoth 桌面客户端：商店、游戏库、下载管理、云存档、成就和好友，一个窗口全搞定。支持 Windows、macOS 和 Linux（deb / AppImage）。">
+  <!-- head:start -->
+  <link rel="stylesheet" href="/css/tokens.css?v=87f53e71">
+  <link rel="stylesheet" href="/css/style.css?v=28bae9f1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23d97757'/%3E%3Ctext x='32' y='44' font-size='34' font-weight='700' text-anchor='middle' fill='%23faf9f5' font-family='Georgia,serif'%3EG%3C/text%3E%3C/svg%3E">
+  <!-- head:end -->
+  <link rel="stylesheet" href="/css/auth.css">
+  <link rel="stylesheet" href="/css/gnoth-download.css?v=1">
+</head>
+<body>
+  <!-- chrome:start -->
+  <script src="/js/theme-init.js?v=a32b4cdf"></script>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 10l3 2.5L7 15M12.5 15H17"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/><rect x="10" y="10" width="4" height="4" rx=".5"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9.5h18M6.5 7h.01M9 7h.01"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 4l9 4.5-9 4.5-9-4.5z"/><path d="M3 12.5l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><path d="M7 7.25h.01M7 16.75h.01"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4.5 7.5l7.5 6 7.5-6"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.5v5.5c0 4.2-3 7.4-7 9-4-1.6-7-4.8-7-9V6z"/><path d="M8.8 12l2.4 2.4 4-4.4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-win" viewBox="0 0 24 24"><path d="M3.5 5.8l7-1v6.7h-7zM12 4.6l8.5-1.1v8h-8.5zM3.5 12.5h7v6.7l-7-1zM12 12.5h8.5v8L12 19.4z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-apple" viewBox="0 0 24 24"><path d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9-.7 0-1.9-.9-3.1-.8-1.6 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3.1.7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.6s-2.5-1-2.5-3.8zM14.1 5.8c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1 .1 2.1-.5 2.7-1.3z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-linux" viewBox="0 0 24 24"><path d="M12 3c-2.2 0-3.3 1.9-3.3 4.4 0 1.2.2 2-.6 3.4-1 1.6-2.6 3.6-2.6 6 0 .6.1 1.1.4 1.6M12 3c2.2 0 3.3 1.9 3.3 4.4 0 1.2-.2 2 .6 3.4 1 1.6 2.6 3.6 2.6 6 0 .6-.1 1.1-.4 1.6"/><path d="M7.5 18.5c-1.2.3-2.6.9-2.2 1.8.4 1 2.6.3 4.2.9 1 .4 1.7.3 2.5.3s1.5.1 2.5-.3c1.6-.6 3.8.1 4.2-.9.4-.9-1-1.5-2.2-1.8"/><path d="M10.4 7.6h.01M13.6 7.6h.01M10.6 10c.8.6 2 .6 2.8 0"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><rect x="4" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="M16.2 5.2l3.6-1 3 15.4-3.6 1z"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .4-8 6 6 0 0 0-11.6 1.6A3.3 3.3 0 0 0 7 18.5z"/><path d="M12 11v5M9.8 13.8L12 16l2.2-2.2"/></symbol>
+    <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><circle cx="17" cy="9.5" r="2.5"/><path d="M15.6 14.7c2.3.1 4.2 1.4 4.9 4.3"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M16 7l2.5 2.5M14 9l2 2"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></symbol>
+  </svg>
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true"><rect class="m1" x="3" y="4" width="22" height="6" rx="2"/><rect class="m2" x="3" y="11" width="22" height="6" rx="2"/><rect class="m3" x="3" y="18" width="22" height="6" rx="2"/></svg>GoutouStdio</a>
+      <nav class="site-nav" id="site-nav" aria-label="主导航"></nav>
+      <div class="header-actions">
+        <a class="icon-btn auth-link" id="auth-link" href="/login" title="登录" aria-label="登录"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span class="auth-name">登录</span></a>
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换主题" title="切换主题"><svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"/></svg><svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"/></svg></button>
+        <button class="icon-btn nav-toggle" id="nav-toggle" type="button" aria-label="菜单" title="菜单" aria-controls="site-nav" aria-expanded="false"><svg class="icon icon-menu" aria-hidden="true"><use href="#i-menu"/></svg><svg class="icon icon-close" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <script src="/js/nav-config.js"></script>
+  <!-- chrome:end -->
+  <main id="main" class="gd">
+    <section class="gd-hero">
+      <div class="gd-hero-glow" aria-hidden="true"></div>
+      <div class="container gd-hero-inner">
+        <div class="gd-hero-copy">
+          <p class="gd-kicker"><span class="gd-dot" aria-hidden="true"></span>Gnoth 桌面客户端 · 预览版 <span id="gd-version">0.1.0</span></p>
+          <h1>你的游戏，<br>都在一个窗口里。</h1>
+          <p class="gd-lede">商店、游戏库、下载、云存档、成就和好友，打开就能玩。用 Rust 和系统自带的 WebView 构建，安装包只有十几 MB，不带 Node，也不常驻吃内存。</p>
+          <div class="gd-cta" id="gd-cta">
+            <a class="gd-btn gd-btn-primary" id="gd-primary" href="#platforms">
+              <svg class="icon" aria-hidden="true"><use id="gd-primary-icon" href="#i-download"/></svg>
+              <span><strong id="gd-primary-label">下载 Gnoth</strong><small id="gd-primary-meta">选择你的系统</small></span>
+            </a>
+            <a class="gd-btn gd-btn-ghost" href="#platforms">其他系统与格式</a>
+          </div>
+          <p class="gd-fine" id="gd-fine">免费。需要 GoutouStdio 账号登录。</p>
+        </div>
+
+        <figure class="gd-shot" aria-label="Gnoth 客户端界面示意">
+          <div class="gd-window">
+            <div class="gd-titlebar"><span></span><span></span><span></span><em>Gnoth</em></div>
+            <div class="gd-app">
+              <aside class="gd-app-side">
+                <b class="gd-app-logo">G</b>
+                <i class="is-on"></i><i></i><i></i><i></i>
+                <i class="gd-app-avatar"></i>
+              </aside>
+              <div class="gd-app-main">
+                <div class="gd-app-hero">
+                  <div>
+                    <small>本周推荐</small>
+                    <strong>星海突围</strong>
+                    <span class="gd-app-play">▶ 开始游戏</span>
+                  </div>
+                </div>
+                <div class="gd-app-row">
+                  <div class="gd-tile gd-tile-1"></div>
+                  <div class="gd-tile gd-tile-2"></div>
+                  <div class="gd-tile gd-tile-3"></div>
+                  <div class="gd-tile gd-tile-4"></div>
+                </div>
+                <div class="gd-app-dl">
+                  <span>正在下载 · 星海突围 1.4.2</span>
+                  <div class="gd-bar"><i></i></div>
+                  <span class="gd-app-dl-n">68% · 24.6 MB/s</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="gd-section" id="features">
+      <div class="container">
+        <header class="gd-head">
+          <h2>像 Steam 一样完整，比它轻得多</h2>
+          <p>客户端接入了 Gnoth 平台的全部接口，网页版能做的，桌面端都能做，还多了下载和启动。</p>
+        </header>
+        <div class="gd-features">
+          <article class="gd-feat gd-feat-wide">
+            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-library"/></svg></span>
+            <h3>游戏库</h3>
+            <p>已拥有的游戏按最近游玩排列，一键安装、更新、启动。游玩时长自动记录。</p>
+          </article>
+          <article class="gd-feat">
+            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg></span>
+            <h3>分块增量更新</h3>
+            <p>只下载改动的部分，每一块都做 SHA-256 校验，断网后接着下。</p>
+          </article>
+          <article class="gd-feat">
+            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg></span>
+            <h3>云存档</h3>
+            <p>换电脑也能接着玩，存档跟着账号走。</p>
+          </article>
+          <article class="gd-feat">
+            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg></span>
+            <h3>成就与排行榜</h3>
+            <p>解锁进度、全球稀有度和好友排名一目了然。</p>
+          </article>
+          <article class="gd-feat">
+            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg></span>
+            <h3>好友与在线状态</h3>
+            <p>看到谁在线、谁在玩什么，实时更新。</p>
+          </article>
+          <article class="gd-feat">
+            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg></span>
+            <h3>激活码兑换</h3>
+            <p>输入激活码先预览游戏，确认后直接入库。</p>
+          </article>
+          <article class="gd-feat gd-feat-wide">
+            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></span>
+            <h3>网页一键唤起</h3>
+            <p>在网页商店点「在客户端中打开」，或者点别人发来的 gnoth:// 链接，客户端会直接跳到对应的游戏或兑换页。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="gd-section gd-section-tint" id="platforms">
+      <div class="container">
+        <header class="gd-head">
+          <h2>选择你的系统</h2>
+          <p>所有安装包都由 GitHub Actions 在对应系统上自动构建，发布在 GitHub Release。</p>
+        </header>
+        <div class="gd-platforms">
+          <article class="gd-plat" data-os="windows">
+            <div class="gd-plat-top"><svg class="icon" aria-hidden="true"><use href="#i-win"/></svg><h3>Windows</h3><span class="gd-tag">推荐</span></div>
+            <p class="gd-plat-req">Windows 10 / 11 · 64 位</p>
+            <div class="gd-plat-dl">
+              <a class="gd-btn gd-btn-primary gd-btn-sm" data-asset="windows-setup" href="#">安装程序 .exe</a>
+              <a class="gd-btn gd-btn-ghost gd-btn-sm" data-asset="windows-msi" href="#">.msi（企业部署）</a>
+            </div>
+            <p class="gd-plat-note">系统没有 WebView2 时，安装程序会自动下载。</p>
+          </article>
+          <article class="gd-plat" data-os="macos">
+            <div class="gd-plat-top"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg><h3>macOS</h3><span class="gd-tag">推荐</span></div>
+            <p class="gd-plat-req">macOS 11 及以上 · Apple 芯片与 Intel 通用</p>
+            <div class="gd-plat-dl">
+              <a class="gd-btn gd-btn-primary gd-btn-sm" data-asset="macos-dmg" href="#">磁盘映像 .dmg</a>
+            </div>
+            <p class="gd-plat-note">预览版暂未公证。第一次打开被拦住时，到「系统设置 › 隐私与安全性」底部点「仍要打开」。</p>
+          </article>
+          <article class="gd-plat" data-os="linux">
+            <div class="gd-plat-top"><svg class="icon" aria-hidden="true"><use href="#i-linux"/></svg><h3>Linux</h3><span class="gd-tag">推荐</span></div>
+            <p class="gd-plat-req">x86_64 · Ubuntu 22.04+ / Debian 12+ / 其他发行版</p>
+            <div class="gd-plat-dl">
+              <a class="gd-btn gd-btn-primary gd-btn-sm" data-asset="linux-deb" href="#">.deb 安装包</a>
+              <a class="gd-btn gd-btn-ghost gd-btn-sm" data-asset="linux-appimage" href="#">AppImage</a>
+            </div>
+            <pre class="gd-code"><code>sudo apt install ./Gnoth-linux-amd64.deb</code></pre>
+          </article>
+        </div>
+        <p class="gd-all">想看更新日志和 SHA-256 校验值？到 <a id="gd-release-link" href="https://github.com/JiTianYu391/goutoustdio-site/releases">GitHub Release 页面</a>查看全部文件。</p>
+      </div>
+    </section>
+
+    <section class="gd-section" id="steps">
+      <div class="container">
+        <header class="gd-head">
+          <h2>三步开始</h2>
+        </header>
+        <ol class="gd-steps">
+          <li><span>1</span><h3>下载并安装</h3><p id="gd-step-install">按上面的按钮下载，打开安装包按提示完成。</p></li>
+          <li><span>2</span><h3>登录账号</h3><p>客户端会打开浏览器，让你确认登录 GoutouStdio 账号。密码不经过客户端。</p></li>
+          <li><span>3</span><h3>开始游戏</h3><p>你在网页上买过或兑换过的游戏，会自动出现在游戏库里。</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="gd-section gd-section-tint" id="faq">
+      <div class="container gd-faq">
+        <h2>常见问题</h2>
+        <div>
+          <details><summary>为什么安装包这么小？</summary><p>客户端用 Rust 和 Tauri 写成，直接用系统自带的网页引擎（Windows 的 WebView2、macOS 的 WebKit、Linux 的 WebKitGTK）显示界面，不像 Electron 那样把整个浏览器和 Node 打包进去。</p></details>
+          <details><summary>登录安全吗？</summary><p>登录走标准的 OAuth 设备授权：客户端只拿到授权令牌，令牌保存在系统的钥匙串或凭据管理器里，不保存你的密码。</p></details>
+          <details><summary>和网页版有什么区别？</summary><p>账号、游戏库、激活码、成就和好友都是同一套数据。客户端多了下载、安装、启动游戏和游玩时长统计。</p></details>
+          <details><summary>Linux 上 deb 和 AppImage 选哪个？</summary><p>Ubuntu、Debian 及其衍生版选 deb，能自动装好依赖并加到应用菜单。其他发行版用 AppImage，下载后加上可执行权限就能运行。</p></details>
+          <details><summary>Android 有客户端吗？</summary><p>暂时没有。手机上可以继续用网页版的 Gnoth 商店和游戏库。</p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- foot:start -->
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-about">
+        <a class="brand" href="/">GoutouStdio</a>
+        <p>学生自发组织的开源小组，做操作系统相关的项目。</p>
+      </div>
+      <nav>
+        <h2 class="footer-title">项目</h2>
+        <ul>
+          <li><a href="/pyspos.html">PySpOS</a></li>
+          <li><a href="/spaceos9.html">SpaceOS 9</a></li>
+          <li><a href="/spaceos8.html">SpaceOS 8</a></li>
+        </ul>
+      </nav>
+      <nav>
+        <h2 class="footer-title">下载</h2>
+        <ul>
+          <li><a href="/ota/index.html">PySpOS 更新包</a></li>
+          <li><a href="/ota/releases.html">PySpOS 版本历史</a></li>
+          <li><a href="/spaceos9-download.html">SpaceOS 9 镜像</a></li>
+          <li><a href="/spaceos/repo/">SpaceOS 9 软件源</a></li>
+          <li><a href="/spaceos8-download.html">SpaceOS 8 镜像</a></li>
+        </ul>
+      </nav>
+      <nav>
+        <h2 class="footer-title">资料</h2>
+        <ul>
+          <li><a href="/requirements.html">配置要求</a></li>
+          <li><a href="/docs">开放平台</a></li>
+          <li><a href="/gnoth">Gnoth 平台</a></li>
+          <li><a href="/exam">内部考试</a></li>
+          <li><a href="/support">问题反馈</a></li>
+        </ul>
+      </nav>
+      <nav>
+        <h2 class="footer-title">存档</h2>
+        <ul>
+          <li><a href="/spaceos7.html">SpaceOS 7</a></li>
+          <li><a href="/spaceos6.html">SpaceOS 6</a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="container">
+      <div class="footer-base">
+        <p>© 2022–2026 GoutouStdio。学生自发组织的项目，不涉及任何商业活动，GoutouStdio 不是真实的公司。</p>
+        <p><a href="mailto:goutoustdio@outlook.com">goutoustdio@outlook.com</a></p>
+      </div>
+    </div>
+  </footer>
+  <script src="/js/main.js?v=1fc349d9"></script>
+  <script src="/js/vendor/gsap.min.js?v=b2cff385"></script>
+  <script src="/js/vendor/ScrollTrigger.min.js?v=c07f2876"></script>
+  <script src="/js/vendor/SplitText.min.js?v=ac0878d9"></script>
+  <script src="/js/vendor/lenis.min.js?v=8b680cc6"></script>
+  <script src="/js/motion.js?v=e2611ba9"></script>
+  <!-- foot:end -->
+  <script src="/js/auth.js"></script>
+  <script src="/js/gs.js"></script>
+  <script src="/js/gnoth-download.js?v=1"></script>
+</body>
+</html>

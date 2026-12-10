@@ -241,6 +241,14 @@ test("1. 自动发现端点、官方 gs_app_gnoth 客户端、RFC 8252 动态回
 });
 
 test("2. 开发者创建游戏/DLC、封面上传、提交审核与管理员上架", async () => {
+  // 默认只有管理员能用开发者后台；普通用户被拒
+  delete process.env.GNOTH_OPEN_DEVELOPERS;
+  const denied = await api("POST", "/api/gnoth/v1/dev/apps", { title: "不该成功", slug: "should-fail" }, { bearer: devToken });
+  assert.equal(denied.status, 403);
+  assert.equal((await api("GET", "/api/gnoth/v1/dev/apps", undefined, { bearer: devToken })).status, 403);
+  // 以下用例模拟对外开放开发者入驻的部署（GNOTH_OPEN_DEVELOPERS=1）
+  process.env.GNOTH_OPEN_DEVELOPERS = "1";
+
   // 开发者创建免费游戏（Bearer 无 Origin 头也可写操作）
   const cFree = await api("POST", "/api/gnoth/v1/dev/apps", {
     title: "星海试炼场",
@@ -627,7 +635,7 @@ test("6. 好友、WebSocket /ws/gnoth 实时在线状态推送、愿望单、实
   assert.equal(ownerRev.json.playtimeSeconds, 180);
 
   // Web 门户与文档路由返回 200 且严格零内联 script
-  for (const route of ["/gnoth", "/gnoth/store", "/gnoth/redeem", "/docs/gnoth"]) {
+  for (const route of ["/gnoth", "/gnoth/store", "/gnoth/redeem", "/gnoth/download", "/docs/gnoth"]) {
     const r = await fetch(`${base}${route}`);
     assert.equal(r.status, 200, route);
     const html = await r.text();
@@ -806,4 +814,86 @@ test("7. 成熟 CD-Key 全生命周期：4×4 校验位、孤儿 DLC 拦截、�
   assert.equal(locked.status, 429);
   assert.equal(locked.json.errorCode, "RATE_LOCKED");
   assert.ok(locked.json.retryAfterSeconds > 0);
+});
+
+test("8. 管理后台仅限管理员、App Secret 与 CD-Key 可随时再次查看", async () => {
+  delete process.env.GNOTH_OPEN_DEVELOPERS;
+
+  // 普通用户：开发者后台、他自己名下应用的管理接口、平台管理接口全部 403
+  assert.equal((await api("GET", "/api/gnoth/v1/dev/apps", undefined, { cookie: devCookie })).status, 403);
+  assert.equal((await api("GET", `/api/gnoth/v1/dev/apps/${freeAppId}/builds`, undefined, { cookie: devCookie })).status, 403);
+  assert.equal((await api("GET", `/api/gnoth/v1/dev/apps/${freeAppId}/secret`, undefined, { cookie: devCookie })).status, 403);
+  assert.equal((await api("POST", `/api/gnoth/v1/dev/apps/${freeAppId}/keys`, { count: 1 }, { cookie: devCookie })).status, 403);
+  assert.equal((await api("GET", "/api/gnoth/v1/admin/overview", undefined, { cookie: playerCookie })).status, 403);
+  assert.equal((await api("GET", "/api/gnoth/v1/admin/keys", undefined, { bearer: playerToken })).status, 403);
+  assert.equal((await api("GET", "/api/admin/stats", undefined, { cookie: playerCookie })).status, 403);
+
+  // /admin 页面本身：未登录去登录页，普通用户回首页，管理员正常打开
+  const anon = await fetch(`${base}/admin`, { redirect: "manual" });
+  assert.equal(anon.status, 302);
+  assert.match(anon.headers.get("location"), /^\/login\?next=/);
+  const anonHtml = await fetch(`${base}/admin.html`, { redirect: "manual" });
+  assert.equal(anonHtml.status, 302);
+  const asPlayer = await fetch(`${base}/admin`, { redirect: "manual", headers: { cookie: playerCookie } });
+  assert.equal(asPlayer.status, 302);
+  assert.equal(asPlayer.headers.get("location"), "/");
+  const asAdmin = await fetch(`${base}/admin`, { headers: { cookie: adminCookie } });
+  assert.equal(asAdmin.status, 200);
+  assert.match(await asAdmin.text(), /管理后台/);
+
+  // 管理员新建应用：App Secret 可以反复查看，且与验签一致
+  const created = await api("POST", "/api/gnoth/v1/dev/apps", {
+    title: "密钥回看测试", slug: "secret-reveal-test", priceCents: 0, platforms: ["windows"],
+  }, { cookie: adminCookie });
+  assert.equal(created.status, 201);
+  const appId = created.json.app.id;
+  assert.equal(created.json.app.appSecretRevealable, true);
+  const r1 = await api("GET", `/api/gnoth/v1/dev/apps/${appId}/secret`, undefined, { cookie: adminCookie });
+  const r2 = await api("GET", `/api/gnoth/v1/dev/apps/${appId}/secret`, undefined, { cookie: adminCookie });
+  assert.equal(r1.status, 200);
+  assert.equal(r1.json.appSecret, created.json.appSecret);
+  assert.equal(r2.json.appSecret, created.json.appSecret);
+  assert.equal(r1.headers.get("cache-control"), "no-store");
+
+  // 轮换后查看到的是新密钥
+  const rot = await api("POST", `/api/gnoth/v1/dev/apps/${appId}/secret/rotate`, {}, { cookie: adminCookie });
+  const r3 = await api("GET", `/api/gnoth/v1/dev/apps/${appId}/secret`, undefined, { cookie: adminCookie });
+  assert.equal(r3.json.appSecret, rot.json.appSecret);
+  assert.notEqual(r3.json.appSecret, created.json.appSecret);
+
+  // 数据库里没有明文
+  const row = db.prepare("SELECT app_secret_enc FROM gnoth_apps WHERE id=?").get(appId);
+  assert.ok(row.app_secret_enc.startsWith("v1."));
+  assert.ok(!row.app_secret_enc.includes(rot.json.appSecret));
+
+  // 旧数据（只有哈希）给出明确提示
+  db.prepare("UPDATE gnoth_apps SET app_secret_enc=NULL WHERE id=?").run(appId);
+  const legacy = await api("GET", `/api/gnoth/v1/dev/apps/${appId}/secret`, undefined, { cookie: adminCookie });
+  assert.equal(legacy.status, 404);
+  assert.equal(legacy.json.errorCode, "SECRET_NOT_STORED");
+
+  // CD-Key：签发后可以单枚查看、整批重新导出
+  const issued = await api("POST", `/api/gnoth/v1/dev/apps/${appId}/keys`, { count: 3, batchName: "回看批次" }, { cookie: adminCookie });
+  assert.equal(issued.status, 201);
+  const list = await api("GET", `/api/gnoth/v1/dev/apps/${appId}/keys`, undefined, { cookie: adminCookie });
+  const k0 = list.json.keys[0];
+  assert.equal(k0.revealable, true);
+  const one = await api("GET", `/api/gnoth/v1/dev/apps/${appId}/keys/${k0.id}/code`, undefined, { cookie: adminCookie });
+  assert.equal(one.status, 200);
+  assert.ok(issued.json.keys.includes(one.json.code));
+  const exp = await api("GET", `/api/gnoth/v1/dev/apps/${appId}/keys/batches/${issued.json.batch.id}/export`, undefined, { cookie: adminCookie });
+  assert.equal(exp.status, 200);
+  assert.deepEqual(exp.json.keys.map((k) => k.code).sort(), [...issued.json.keys].sort());
+  assert.equal(exp.json.missingPlaintext, 0);
+  assert.match(exp.json.csv, /^code,hint,/);
+  const adminExp = await api("GET", `/api/gnoth/v1/admin/keys/batches/${issued.json.batch.id}/export`, undefined, { cookie: adminCookie });
+  assert.equal(adminExp.status, 200);
+  assert.equal(adminExp.json.keys.length, 3);
+  // 普通用户不能导出
+  assert.equal((await api("GET", `/api/gnoth/v1/admin/keys/batches/${issued.json.batch.id}/export`, undefined, { cookie: playerCookie })).status, 403);
+
+  // 查看到的明文与兑换校验用的哈希一致
+  const hashRow = db.prepare("SELECT code_hash, code_enc FROM gnoth_cdkeys WHERE id=?").get(k0.id);
+  assert.equal(hashRow.code_hash, sha256(one.json.code.replace(/[^A-Z0-9]/g, "")));
+  assert.ok(!hashRow.code_enc.includes(one.json.code));
 });

@@ -5,6 +5,7 @@ import path from "node:path";
 import { db, GNOTH_STORAGE_DIR, siteSecret } from "../db.js";
 import { verifyAccessToken, SCOPES } from "../oauth.js";
 import { getUser, str } from "../util.js";
+import { openSecret, sealSecret } from "./vault.js";
 
 const ALL_SCOPES = new Set(Object.keys(SCOPES));
 export const TICKET_TTL_MS = 15 * 60 * 1000;
@@ -79,7 +80,12 @@ export function verifyAppSecret(app, rawKey) {
 
 export function generateAppSecret() {
   const raw = "gnoth_sk_" + crypto.randomBytes(24).toString("base64url");
-  return { raw, hash: sha256(raw), prefix: raw.slice(0, 14) + "…" };
+  return { raw, hash: sha256(raw), prefix: raw.slice(0, 14) + "…", sealed: sealSecret(raw, "app-secret") };
+}
+
+/** 取回应用的 App Secret 明文（旧版本创建、只存了哈希的返回 null） */
+export function revealAppSecret(app) {
+  return app?.app_secret_enc ? openSecret(app.app_secret_enc, "app-secret") : null;
 }
 
 export function signSessionTicket({ user, app, owns, dlcs = [] }) {
@@ -208,8 +214,28 @@ export function requireGnothAdmin(req, res, next) {
   next();
 }
 
+/** 开发者后台默认只给平台管理员；设 GNOTH_OPEN_DEVELOPERS=1 可重新对普通用户开放 */
+export function developersOpen() {
+  return process.env.GNOTH_OPEN_DEVELOPERS === "1";
+}
+
+export function canUseDevConsole(user) {
+  return Boolean(user) && (user.role === "admin" || developersOpen());
+}
+
+export function requireGnothDeveloper(req, res, next) {
+  if (!req.gnothAuth?.user) return res.status(401).json({ error: "未登录" });
+  if (!canUseDevConsole(req.gnothAuth.user)) {
+    return res.status(403).json({ error: "开发者后台仅限平台管理员使用" });
+  }
+  next();
+}
+
 export function requireAppManager(req, res, next) {
   if (!req.gnothAuth?.user) return res.status(401).json({ error: "未登录" });
+  if (!canUseDevConsole(req.gnothAuth.user)) {
+    return res.status(403).json({ error: "开发者后台仅限平台管理员使用" });
+  }
   const app = resolveApp(req.params.appId);
   if (!app) return res.status(404).json({ error: "应用不存在" });
   if (app.developer_user_id !== req.gnothAuth.user.id && req.gnothAuth.user.role !== "admin") {
@@ -313,6 +339,7 @@ export function appSummaryDto(app, { viewerId = 0, includeSecretMeta = false } =
   if (includeSecretMeta) {
     dto.hasAppSecret = Boolean(app.app_secret_hash);
     dto.appSecretPrefix = app.app_secret_prefix || "";
+    dto.appSecretRevealable = Boolean(app.app_secret_enc);
   }
   return dto;
 }
