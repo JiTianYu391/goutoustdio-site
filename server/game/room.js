@@ -26,6 +26,8 @@ import {
   clamp,
   wrapAngle,
   serializePlayer,
+  timeReached,
+  nextSpray,
 } from "../../public/game/js/shared.js";
 import { COSMETIC_BY_ID, DEFAULT_LOADOUT } from "../../public/game/js/cosmetics.js";
 import {
@@ -49,8 +51,15 @@ import { SnapshotEncoder } from "../../public/game/js/netcodec.js";
 const BOT_NAME = "训练机器人";
 const DISCONNECT_GRACE = 15000;
 const MAX_QUEUED_INPUTS = 45; // 1.5s：服务器或网络卡一下时不丢输入
-// 延迟补偿最多回退 0.5s：覆盖 ~300ms ping + 100ms 插值，防止高延迟 / 伪造时间戳“打过去”。
-const MAX_UNLAG = 0.5;
+// 延迟补偿最多回退 1s（和 Source 引擎 sv_maxunlag 默认值一样）。
+// 回退量 ≈ 往返延迟 + 客户端插值延迟（自适应，最高 0.3s）+ 输入在服务器排队的时间；
+// 旧版 0.5s 在 200ms 以上的 ping 加一点抖动时就不够了，被截断的那些枪会判在敌人“现在”的位置 → 打不中。
+const MAX_UNLAG = 1.0;
+// 人类玩家的输入帧时钟最多领先服务器时间这么多（防止发包加速让射速变快）
+const CMD_LEAD = 0.25;
+// 自适应输入缓冲最多攒几帧（见 humanStep）
+const MAX_INPUT_BUFFER = 3;
+const CMD_MAX_LAG = 1.5;
 const BOT_REACT = 0.2;
 const MAX_EVENTS = 48;
 // 发送缓冲里积压超过这么多字节就跳过快照（增量快照每份约 0.1~0.4KB，16KB ≈ 落后 1 秒以上）
@@ -146,6 +155,7 @@ export class Room {
     p.loadout = conn.loadout || { ...DEFAULT_LOADOUT };
     p.inputQueue = [];
     p.lastAck = 0;
+    p.cmdTime = this.time;
     p.rtt = 0.08;
     p.lastInputYaw = p.yaw;
     p.lastInputPitch = 0;
@@ -224,6 +234,7 @@ export class Room {
       p.deaths = 0;
       p.inputQueue = [];
       p.lastAck = 0;
+      p.cmdTime = this.time;
       p.prevFire = false;
       p.reloadEnd = 0;
       p.readyAt = 0;
@@ -256,6 +267,7 @@ export class Room {
       if (!p) continue;
       p.inputQueue = [];
       p.lastAck = 0;
+      p.cmdTime = this.time;
       p.ult = 0;
       const enemy = this.other(p.slot);
       resetForSpawn(p, pickSpawn(p.slot, enemy));
@@ -374,6 +386,7 @@ export class Room {
 
   queueInput(player, frame) {
     if (!player || player.bot) return;
+    player.lastInputAt = this.time;
     player.inputQueue.push(frame);
     if (player.inputQueue.length > MAX_QUEUED_INPUTS) {
       player.inputQueue.splice(0, player.inputQueue.length - MAX_QUEUED_INPUTS);
@@ -411,7 +424,8 @@ export class Room {
     if (this.state === "live") {
       for (const p of this.seats) {
         if (!p) continue;
-        if (p.reloadEnd > 0 && this.time >= p.reloadEnd) this.finishReload(p);
+        // 人类玩家的换弹按输入帧计时，在 applyInput 里结算；这里只管机器人
+        if (p.bot && p.reloadEnd > 0 && timeReached(this.time, p.reloadEnd)) this.finishReload(p);
         if (!p.alive && this.time >= p.respawnAt) this.respawn(p);
         if (p.alive) this.tickAbilities(p);
         if (p.alive) {
@@ -438,14 +452,41 @@ export class Room {
     }
   }
 
+  // 武器计时用的时钟：人类玩家按“已处理的输入帧数 × 1/30 秒”计（p.cmdTime），和客户端预测用的 localTime
+  // 一帧一帧对齐；网络抖动让输入成批到达时，服务器时间和输入时间对不上，旧版按服务器时间算射速，
+  // 同一枪客户端开了、服务器拒了（也会让连发扩散的随机种子错开），画面上打中的枪服务器判空。
+  // 机器人没有输入流，直接用服务器时间。
+  clockOf(p) {
+    return p.bot ? this.time : p.cmdTime ?? this.time;
+  }
+
   humanStep(p) {
+    const q = p.inputQueue;
+    // 自适应输入缓冲（jitter buffer，思路同 Overwatch 的服务器输入缓冲 / 语音通话的抖动缓冲）：
+    // 理想情况每个 tick 正好吃 1 帧输入。网络抖动时输入有时一帧没到（这个 tick 人停住）、
+    // 下一 tick 到两帧，旧版一来就全吃掉，缓冲永远是空的，于是对手看到的人一顿一顿（联机尤其明显）。
+    // 现在：断粮过就多留几帧做缓冲（最多 3 帧 = 100ms），平稳 20 秒左右再慢慢退回去。
+    if (!q.length) {
+      if (this.time - (p.lastInputAt ?? -10) < 0.5) {
+        p.inBuf = Math.min(MAX_INPUT_BUFFER, (p.inBuf || 0) + 0.5);
+      }
+      return;
+    }
+    p.inBuf = Math.max(0, (p.inBuf || 0) - TICK_DT / 20);
+    // 客户端停发过输入（切后台等）时输入时钟会落后；最多只承认落后 1.5 秒（= 输入队列上限），
+    // 免得攒下的“欠账”被拿来连续多吃帧加速
+    if ((p.cmdTime ?? this.time) < this.time - CMD_MAX_LAG) p.cmdTime = this.time - CMD_MAX_LAG;
+    const extra = q.length - 1 - Math.round(p.inBuf || 0);
+    // 积压超过缓冲目标就多吃一帧慢慢追；网络卡顿后成批到达（积压很多）就一次多吃几帧
+    const budget = 1 + (extra > 0 ? 1 : 0) + (extra > 6 ? 2 : 0);
     let processed = 0;
-    // 正常每帧 1~2 个输入；积压时（网络成批到达）最多 4 个，尽快追平且不至于让人“加速”。
-    const budget = p.inputQueue.length > 3 ? 4 : 2;
-    while (p.inputQueue.length && processed < budget) {
-      const frame = p.inputQueue.shift();
+    while (q.length && processed < budget) {
+      // 防加速：输入帧时钟不能领先服务器时间太多（客户端发包比 30/s 快时，多出来的帧排队等着）
+      if ((p.cmdTime ?? this.time) + TICK_DT > this.time + CMD_LEAD) break;
+      const frame = q.shift();
       if (!frame) continue;
       if (frame.seq > p.lastAck) p.lastAck = frame.seq;
+      p.cmdTime = (p.cmdTime ?? this.time) + TICK_DT;
       this.applyInput(p, frame);
       processed++;
       if (!p.alive) break;
@@ -455,11 +496,13 @@ export class Room {
 
   applyInput(p, frame) {
     if (!p.alive) return;
+    // 和客户端 _step 同序：先结算到点的换弹，再切枪 / 换弹 / 技能 / 移动 / 开火
+    if (p.reloadEnd > 0 && timeReached(this.clockOf(p), p.reloadEnd)) this.finishReload(p);
     if (frame.slot === 1 || frame.slot === 2 || frame.slot === 3) {
       const id = frame.slot === 1 ? "rifle" : frame.slot === 2 ? "pistol" : "sniper";
-      if (id !== p.weapon && this.time >= p.readyAt) {
+      if (id !== p.weapon && timeReached(this.clockOf(p), p.readyAt)) {
         p.weapon = id;
-        p.readyAt = this.time + 0.35;
+        p.readyAt = this.clockOf(p) + 0.35;
         p.reloadEnd = 0;
         p.spray = 0;
         this.pushEvent({ type: "switch", by: p.slot, weapon: id });
@@ -504,11 +547,11 @@ export class Room {
   }
 
   startReload(p) {
-    if (!p.alive || p.reloadEnd > 0 || this.time < p.readyAt) return false;
+    if (!p.alive || p.reloadEnd > 0 || !timeReached(this.clockOf(p), p.readyAt)) return false;
     const w = WEAPONS[p.weapon];
     const ammo = p.ammo[p.weapon];
     if (ammo.mag >= w.mag || ammo.reserve <= 0) return false;
-    p.reloadEnd = this.time + w.reload;
+    p.reloadEnd = this.clockOf(p) + w.reload;
     p.spray = 0;
     this.pushEvent({ type: "reload", by: p.slot, weapon: p.weapon, time: w.reload });
     return true;
@@ -528,19 +571,21 @@ export class Room {
 
   tryFire(p, seq, renderTime = null) {
     if (!p.alive || this.state !== "live") return;
-    if (this.time < p.nextFireAt || this.time < p.readyAt) return;
-    if (p.reloadEnd > 0 && this.time < p.reloadEnd) return;
+    // 判断顺序和客户端 _localFire 一致：切枪中 → 换弹中 → 空弹匣（立刻开始换弹）→ 射速冷却
+    const clock = this.clockOf(p);
+    if (!timeReached(clock, p.readyAt)) return;
+    if (p.reloadEnd > 0 && !timeReached(clock, p.reloadEnd)) return;
     const w = WEAPONS[p.weapon];
     const ammo = p.ammo[p.weapon];
     if (!ammo || ammo.mag <= 0) {
       this.startReload(p);
       return;
     }
+    if (!timeReached(clock, p.nextFireAt)) return;
     if (consumesAmmo(p)) ammo.mag--;
-    p.nextFireAt = this.time + fireInterval(p, w);
-    if (this.time - p.lastShotAt > 0.4) p.spray = 0;
-    else p.spray = Math.min(p.spray + 1, 8);
-    p.lastShotAt = this.time;
+    p.nextFireAt = clock + fireInterval(p, w);
+    p.spray = nextSpray(p.spray, clock, p.lastShotAt);
+    p.lastShotAt = clock;
 
     const eye = eyePosition(p);
     const spread = currentSpread(p, p.weapon, p.spray);
@@ -564,7 +609,9 @@ export class Room {
           : this.time - clamp((p.rtt || 0.08) / 2 + 0.1, 0.04, 0.28);
         targetPos = this.positionAt(enemy.slot, t) || enemy;
       }
-      const res = raycastPlayer(
+      // 那一刻对手在服务器上是死的（还没重生），打不到
+      if (targetPos.alive === false) targetPos = null;
+      const res = targetPos && raycastPlayer(
         eye.x, eye.y, eye.z, dir.x, dir.y, dir.z,
         { ...targetPos, crouch: targetPos.crouch }, endT
       );
@@ -624,6 +671,8 @@ export class Room {
       target.deaths++;
       target.respawnAt = this.time + RESPAWN_TIME;
       target.reloadEnd = 0;
+      // 死亡后还在路上的旧输入作废：否则重生时会先执行几帧死前的操作（乱走、空放一枪）
+      target.inputQueue = [];
       target.vx = 0;
       target.vy = 0;
       target.vz = 0;
@@ -653,8 +702,12 @@ export class Room {
   respawn(p) {
     const enemy = this.other(p.slot);
     resetForSpawn(p, pickSpawn(p.slot, enemy));
-    p.readyAt = this.time + 0.4;
-    p.nextFireAt = this.time + 0.4;
+    if (!p.bot) {
+      p.inputQueue = [];
+      p.cmdTime = this.time;
+    }
+    p.readyAt = this.clockOf(p) + 0.4;
+    p.nextFireAt = this.clockOf(p) + 0.4;
     if (p.bot) this.resetBotState(p);
     this.pushEvent({ type: "respawn", slot: p.slot });
   }
@@ -686,9 +739,10 @@ export class Room {
       if (!found) continue;
       if (entry.t <= t) {
         if (!after || afterT - entry.t < 1e-6) return found;
-        // 重生瞬移不插值
+        // 重生 / 冲刺这种瞬移不插值，直接取后一帧：客户端插值（main.js _sampleRemoteSt）也是这么画的，
+        // 旧版取“时间上更近的那帧”，刚重生那一下客户端画的是新位置、服务器却拿尸体的位置判命中。
         if (Math.hypot(after.x - found.x, after.z - found.z) > 3 || found.alive !== after.alive) {
-          return t - entry.t < afterT - t ? found : after;
+          return after;
         }
         const k = (t - entry.t) / (afterT - entry.t);
         return {
@@ -757,7 +811,8 @@ export class Room {
           slot: p.slot,
           ack: p.lastAck || 0,
           rtt: +(p.rtt || 0.08).toFixed(3),
-          reload: p.reloadEnd > this.time ? +(p.reloadEnd - this.time).toFixed(2) : 0,
+          // 换弹剩余时间按这个玩家自己的时钟（人类 = 截至 ack 那一帧的输入时间）
+          reload: p.reloadEnd > this.clockOf(p) ? +(p.reloadEnd - this.clockOf(p)).toFixed(2) : 0,
           respawn: p.alive ? 0 : Math.max(0, +(p.respawnAt - this.time).toFixed(2)),
           armor: Math.round(p.fx?.shield > 0 ? p.fx.shieldHp : 0),
           ab: serializeAbilities(p),
@@ -804,7 +859,7 @@ export class Room {
       this.resetBotState(p);
       return;
     }
-    if (p.reloadEnd > 0 && this.time >= p.reloadEnd) this.finishReload(p);
+    if (p.reloadEnd > 0 && timeReached(this.time, p.reloadEnd)) this.finishReload(p);
 
     const eye = eyePosition(p);
     let wantFire = false;
@@ -925,7 +980,7 @@ export class Room {
     }
 
     if (p.reloadEnd <= 0 && p.ammo[p.weapon].mag <= 0) this.startReload(p);
-    if (p.reloadEnd > 0 && this.time >= p.reloadEnd) this.finishReload(p);
+    if (p.reloadEnd > 0 && timeReached(this.time, p.reloadEnd)) this.finishReload(p);
 
     if (wantFire || this.time < bs.burstEnd) keys |= KEY.WALK;
 
@@ -934,7 +989,7 @@ export class Room {
     const seq = ++p.botSeq;
     stepPlayer(p, { keys, yaw: p.yaw, pitch: p.pitch }, TICK_DT);
     if (wantFire) this.tryFire(p, seq);
-    if (p.reloadEnd > 0 && this.time >= p.reloadEnd) this.finishReload(p);
+    if (p.reloadEnd > 0 && timeReached(this.time, p.reloadEnd)) this.finishReload(p);
   }
 
   // 机器人用技能：简单规则，强度和它的枪法一样“陪练级”。

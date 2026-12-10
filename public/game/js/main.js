@@ -25,6 +25,9 @@ import {
   clamp,
   lerpAngle,
   wrapAngle,
+  timeReached,
+  nextSpray,
+  TIME_EPS,
 } from "./shared.js";
 import {
   ABILITIES,
@@ -891,27 +894,71 @@ class Game {
       this.local.spray = 0;
       this.world?.setWeapon(you.weapon);
     }
-    const quiet = nowPerf - this.lastLocalShotAt > 0.4;
+    this._syncWeaponState(you);
+    this._syncAbilities(you);
+    this.world?.setReload(this.local.reloadLeft);
+  }
+
+  // 弹药 / 换弹对账：快照里的数值是服务器处理完第 ack 帧输入后的状态，和本地“第 ack 帧之后”的预测比，
+  // 只把差值补到现在（和位置对账一个道理）。旧版拿服务器的旧数值直接压本地：换弹刚结束时，
+  // 路上的旧快照还说弹匣是 0，本地弹匣被清零，于是按住开火要干等 0.4 秒以上，服务器那边却照样在开枪。
+  _syncWeaponState(you) {
+    if (you.alive === false) return; // 死了服务器会清掉换弹，重生时整套状态重来
+    const ack = you.ack | 0;
+    const h = ack > 0 ? this.history.find((e) => e.seq === ack) : null;
+    if (!h?.weapon) {
+      // 没有那一帧的记录（刚重生 / 刚开局）：直接用服务器的
+      if (you.ammo) {
+        for (const id of ["rifle", "pistol", "sniper"]) {
+          const srv = you.ammo[id];
+          const mine = this.local.ammo[id];
+          if (srv && mine && (this.history.length === 0 || ack >= this.seq)) {
+            mine.mag = srv.mag;
+            mine.reserve = srv.reserve;
+          }
+        }
+      }
+      if (you.reload > 0.05 && ack >= this.seq) this.local.reloadLeft = Math.max(this.local.reloadLeft, you.reload);
+      return;
+    }
     if (you.ammo) {
       for (const id of ["rifle", "pistol", "sniper"]) {
         const srv = you.ammo[id];
         const mine = this.local.ammo[id];
-        if (!srv || !mine) continue;
-        if (quiet) {
-          mine.mag = srv.mag;
-          mine.reserve = srv.reserve;
-        } else {
-          mine.mag = Math.min(mine.mag, srv.mag);
-          mine.reserve = Math.min(mine.reserve, srv.reserve);
+        const then = h.weapon.ammo[id];
+        if (!srv || !mine || !then) continue;
+        const dMag = srv.mag - then[0];
+        const dRes = srv.reserve - then[1];
+        if (!dMag && !dRes) continue;
+        mine.mag = Math.max(0, Math.min((WEAPONS[id] || WEAPONS.rifle).mag, mine.mag + dMag));
+        mine.reserve = Math.max(0, mine.reserve + dRes);
+        for (const e of this.history) {
+          // 包括 ack 这一帧自己：同一个 ack 的下一份快照不会再补一次
+          if (e.seq < ack || !e.weapon) continue;
+          e.weapon.ammo[id][0] += dMag;
+          e.weapon.ammo[id][1] += dRes;
         }
       }
     }
-    this._syncAbilities(you);
-    if (you.reload > 0.05) this.local.reloadLeft = Math.max(this.local.reloadLeft, you.reload);
-    else if (this.local.reloadLeft > 0 && you.reload <= 0) {
-      // 本地预测的换弹还没走完时保留动画，服务器会随后确认。
+    // 换弹：服务器在那一帧还剩多少 vs 本地预测那一帧还剩多少，差超过半帧才修正（快照里只保留两位小数）
+    const srvLeft = you.reload > 0 ? you.reload : 0;
+    const diff = srvLeft - h.weapon.reload;
+    if (Math.abs(diff) > TICK_DT * 0.5) {
+      this.local.reloadLeft = Math.max(0, this.local.reloadLeft + diff);
+      for (const e of this.history) if (e.seq >= ack && e.weapon) e.weapon.reload = Math.max(0, e.weapon.reload + diff);
     }
-    this.world?.setReload(this.local.reloadLeft);
+  }
+
+  _weaponForHistory() {
+    const a = this.local.ammo;
+    return {
+      ammo: {
+        rifle: [a.rifle.mag, a.rifle.reserve],
+        pistol: [a.pistol.mag, a.pistol.reserve],
+        sniper: [a.sniper.mag, a.sniper.reserve],
+      },
+      reload: Math.max(0, this.local.reloadLeft || 0),
+    };
   }
 
   _snapLocalForHistory() {
@@ -1507,6 +1554,14 @@ class Game {
     frame.pitch = Math.round(frame.pitch * 1e4) / 1e4;
     this.localTime += TICK_DT;
 
+    // 和服务器 applyInput 同序：先结算到点的换弹，再切枪 / 换弹 / 技能 / 移动 / 开火
+    if (this.local.reloadLeft > 0) {
+      this.local.reloadLeft -= TICK_DT;
+      if (this.local.reloadLeft <= TIME_EPS) {
+        this.local.reloadLeft = 0;
+        this._localFinishReload();
+      }
+    }
     if (frame.slot) this._localSwitch(frame.slot);
     if (frame.reload) this._localStartReload();
     // 和服务器同序：先推进冷却，再处理本帧按下的技能
@@ -1517,14 +1572,9 @@ class Game {
     this.local.yaw = frame.yaw;
     this.local.pitch = frame.pitch;
 
-    if (this.local.reloadLeft > 0) {
-      this.local.reloadLeft = Math.max(0, this.local.reloadLeft - TICK_DT);
-      if (this.local.reloadLeft === 0) this._localFinishReload();
-    }
+    if (frame.fire) this._localFire(frame);
 
-    if (frame.fire) this._localFire(frame.seq);
-
-    this.history.push({ seq: frame.seq, frame, after: this._snapLocalForHistory() });
+    this.history.push({ seq: frame.seq, frame, after: this._snapLocalForHistory(), weapon: this._weaponForHistory() });
     if (this.history.length > 150) this.history.shift();
 
     // 输入每秒 30 条：只带非零字段（服务器把缺省当作 0 / false），每条从 ~130 字节降到 ~50 字节
@@ -1726,7 +1776,7 @@ class Game {
 
   _localStartReload() {
     if (this.local.reloadLeft > 0) return;
-    if (this.localTime < this.local.readyAt) return;
+    if (!timeReached(this.localTime, this.local.readyAt)) return;
     const w = WEAPONS[this.local.weapon];
     const ammo = this.local.ammo[this.local.weapon];
     if (!ammo || ammo.mag >= w.mag || ammo.reserve <= 0) return;
@@ -1745,10 +1795,12 @@ class Game {
     this.audio.reloadEnd();
   }
 
-  _localFire(seq) {
+  _localFire(frame) {
     if (!this.local?.alive) return;
+    const seq = frame.seq;
     const w = WEAPONS[this.local.weapon] || WEAPONS.rifle;
-    if (this.localTime < this.local.readyAt) return;
+    // 计时判断和服务器用同一套（带容差，见 shared.js timeReached），开不开这一枪两边才一致
+    if (!timeReached(this.localTime, this.local.readyAt)) return;
     if (this.local.reloadLeft > 0) return;
     const ammo = this.local.ammo[this.local.weapon];
     if (!ammo) return;
@@ -1757,18 +1809,18 @@ class Game {
       this._localStartReload();
       return;
     }
-    if (this.localTime < this.local.nextFireAt) return;
+    if (!timeReached(this.localTime, this.local.nextFireAt)) return;
 
     if (consumesAmmo(this.local)) ammo.mag--;
     this.local.nextFireAt = this.localTime + fireInterval(this.local, w);
     this.lastLocalShotAt = performance.now() / 1000;
-    if (this.localTime - (this.local.lastShotAt || -10) > 0.4) this.local.spray = 0;
-    else this.local.spray = Math.min(8, (this.local.spray || 0) + 1);
+    this.local.spray = nextSpray(this.local.spray, this.localTime, this.local.lastShotAt ?? -10);
     this.local.lastShotAt = this.localTime;
 
     const spread = currentSpread(this.local, this.local.weapon, this.local.spray);
     const seed = shotSeed(this.mySlot, seq, this.local.spray);
-    const dir = shotDirection(this.input.view.yaw, this.input.view.pitch, spread, seed);
+    // 用发给服务器的那组（量化过的）视角算弹道，和服务器逐位一致
+    const dir = shotDirection(frame.yaw, frame.pitch, spread, seed);
     const eye = eyePosition(this.local);
     let endT = Math.min(raycastMap(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, w.range), w.range);
     let hitRemote = false;
