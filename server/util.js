@@ -83,8 +83,8 @@ const isAdminUser = (u) => {
   const want = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
   return u.role === "admin" || !!u.admin_manual || !!(want && String(u.email || "").toLowerCase() === want);
 };
-// 理由只写违反了哪条政策，不写具体判断依据；政策全文在 /policy#regions
-export const GEO_POLICY_PATH = "/policy#regions";
+// 理由只写违反了哪条政策，不写具体判断依据；政策全文在 /policy/regions
+export const GEO_POLICY_PATH = "/policy/regions";
 export const GEO_REASON = {
   zh: "您的账户因违反我们的《支持的国家和地区政策》已被停用。",
   en: "Your account has been disabled for being in violation of our Supported Countries and Regions Policy.",

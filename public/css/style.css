@@ -1809,3 +1809,39 @@ html.has-toc { scroll-padding-top: calc(var(--pg-header-h) + 3.5rem); }
 .policy-switch .link-btn { background: none; border: 0; padding: 0; color: var(--pg-fg-2); font: inherit; font-size: .9375rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .policy-switch .link-btn:hover { color: var(--pg-fg-1); }
 .policy-credit { color: var(--pg-fg-3); font-size: .875rem; }
+
+/* 政策页：同一个 policy.html 里有总览和每份政策，服务端用 <html data-policy> 标出当前这份 */
+html[data-policy] .policy-doc { display: none; }
+html[data-policy="index"] .policy-doc[data-policy="index"],
+html[data-policy="terms"] .policy-doc[data-policy="terms"],
+html[data-policy="privacy"] .policy-doc[data-policy="privacy"],
+html[data-policy="cookies"] .policy-doc[data-policy="cookies"],
+html[data-policy="conduct"] .policy-doc[data-policy="conduct"],
+html[data-policy="purchases"] .policy-doc[data-policy="purchases"],
+html[data-policy="enforcement"] .policy-doc[data-policy="enforcement"],
+html[data-policy="regions"] .policy-doc[data-policy="regions"],
+html[data-policy="copyright"] .policy-doc[data-policy="copyright"],
+html[data-policy="developers"] .policy-doc[data-policy="developers"] { display: block; }
+.policy-docs { min-width: 0; }
+.policy-crumb { margin-bottom: var(--pg-space-2); font-size: .9375rem; }
+.policy-crumb a { color: var(--pg-fg-2); text-decoration: none; }
+.policy-crumb a:hover { color: var(--pg-fg-1); }
+.policy-crumb a::after { content: " /"; color: var(--pg-fg-3); }
+.policy-date { color: var(--pg-fg-3); font-size: .9375rem; }
+.prose ul.policy-index { padding-left: 0; display: grid; gap: var(--pg-space-2); }
+.prose .policy-index li { margin: 0; padding: 0; }
+.prose .policy-index li::before { display: none; }
+.prose .policy-index li + li { margin-top: 0; }
+.policy-index a {
+  display: block;
+  padding: var(--pg-space-4) var(--pg-space-5);
+  color: var(--pg-fg-1);
+  font-weight: 650;
+  text-decoration: none;
+  border: var(--pg-hairline) solid var(--pg-line-2);
+  border-radius: var(--pg-radius-md, 12px);
+  transition: border-color var(--pg-dur-2) ease, background-color var(--pg-dur-2) ease;
+}
+.policy-index .pi-t { display: block; }
+.policy-index .pi-d { display: block; margin-top: var(--pg-space-1); font-size: .9375rem; font-weight: 400; color: var(--pg-fg-2); }
+.policy-index a:hover { border-color: var(--pg-line-strong); background: var(--pg-accent-soft); }

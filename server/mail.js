@@ -107,12 +107,17 @@ const splitParas = (s) => String(s || "").split(/\r?\n\s*\r?\n/).map((p) => p.tr
  * 封禁通知（单语）。lang：用户语言；中文用户用 reason，英文用户用 reasonEn（没填时用通用英文说明）。
  * final：最终决定（不再受理申诉，不放申诉按钮）。appealLink：申诉入口（一般是登录页）。
  */
+// 申诉流程在《账号处置与申诉》里：和政策页同一个站点
+function appealsUrlFor(policyUrl) {
+  try { return new URL("/policy/enforcement#appeals", policyUrl).href; } catch { return ""; }
+}
+
 export function renderBanMail({ lang, kind = "", reason = "", reasonEn = "", final = false, ref = "", appealLink = "", policyUrl = e.USAGE_POLICY_URL || "", logoSrc } = {}) {
   const en = mailLang(lang) === "en";
-  // 地区封禁：只说可能违反了《支持的国家和地区政策》，链接到 /policy#regions（由调用方传 policyUrl）。
-  // 不放按钮：登录入口和申诉说明（/policy#appeals）都是正文里的文字链接
+  // 地区封禁：只说可能违反了《支持的国家和地区政策》，链接到 /policy/regions（由调用方传 policyUrl）。
+  // 不放按钮：登录入口和申诉说明（/policy/enforcement#appeals）都是正文里的文字链接
   const geo = kind === "geo";
-  const appealsUrl = policyUrl ? policyUrl.replace(/#.*$/, "") + "#appeals" : "";
+  const appealsUrl = appealsUrlFor(policyUrl);
   const signIn = (t) => (appealLink ? { t, href: appealLink } : t);
   const here = (t) => (appealsUrl ? { t, href: appealsUrl } : t);
   let paras = geo
