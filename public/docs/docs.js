@@ -36,7 +36,7 @@ const ICON = {
   link: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 1 0-5.66-5.66l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 1 0 5.66 5.66l1.5-1.5"/></svg>',
 };
 
-const BRAND = '<svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true"><rect class="m1" x="3" y="4" width="22" height="6" rx="2"/><rect class="m2" x="3" y="11" width="22" height="6" rx="2"/><rect class="m3" x="3" y="18" width="22" height="6" rx="2"/></svg>';
+const BRAND = '<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="7" d="M51 13.5H23L13.5 23V41L23 50.5H41L50.5 41V32H40"/><path class="via" fill="currentColor" fill-rule="evenodd" d="M27.5 32a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0zM31.5 32a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0z"/></svg>';
 
 const searchButton = (cls = '') => `<button class="doc-search-btn js-search ${cls}" type="button" aria-label="搜索文档（快捷键 ⌘K）">${ICON.search}<span>搜索文档</span><span class="kbd"><kbd>⌘</kbd><kbd>K</kbd></span></button>`;
 

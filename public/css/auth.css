@@ -241,7 +241,7 @@ body.theme-dark {
 .auth-shell { width: 100%; max-width: 21.25rem; margin-inline: auto; display: grid; gap: 1rem; animation: auth-in .45s cubic-bezier(.2,.8,.2,1) both; }
 .auth-logo { justify-self: center; display: grid; place-items: center; width: 3rem; height: 3rem; }
 .auth-logo svg { width: 3rem; height: 3rem; }
-.auth-logo .m1 { fill: var(--pg-ref-violet); } .auth-logo .m2 { fill: var(--pg-accent); } .auth-logo .m3 { fill: var(--pg-ref-cyan); }
+.auth-shell a.auth-logo, .auth-shell a.auth-logo:hover { color: var(--pg-fg-1); }
 .auth-title { text-align: center; font-size: 1.5rem; font-weight: 300; margin: 0; letter-spacing: -.01em; }
 .auth-box { padding: 1rem 1rem 1.25rem; background: color-mix(in srgb, var(--pg-bg-raised) 88%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .auth-box .btn-block { margin-top: 1rem; }

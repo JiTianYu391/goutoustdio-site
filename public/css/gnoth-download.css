@@ -96,7 +96,8 @@
 .gd-titlebar em { margin-left: auto; margin-right: auto; font-style: normal; font-size: .72rem; color: #6b7894; transform: translateX(-1.2rem); }
 .gd-app { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); aspect-ratio: 16 / 10.5; }
 .gd-app-side { display: flex; flex-direction: column; align-items: center; gap: .85rem; padding: .9rem 0; background: #0b101b; border-right: 1px solid rgba(255, 255, 255, .05); }
-.gd-app-logo { width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border-radius: .5rem; background: linear-gradient(135deg, #3b82f6, #7c5cf6); color: #fff; font-size: .8rem; }
+.gd-app-logo { width: 1.7rem; height: 1.7rem; display: grid; place-items: center; color: #a99fff; }
+.gd-app-logo svg { width: 1.3rem; height: 1.3rem; }
 .gd-app-side i { width: 1.6rem; height: 1.6rem; border-radius: .45rem; background: rgba(255, 255, 255, .06); }
 .gd-app-side i.is-on { background: rgba(106, 168, 255, .28); box-shadow: inset 2px 0 0 var(--gd-accent); }
 .gd-app-side .gd-app-avatar { margin-top: auto; border-radius: 50%; background: linear-gradient(135deg, #f59e0b, #ef4444); }

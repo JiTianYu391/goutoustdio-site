@@ -283,8 +283,13 @@ test("封禁邮件：按语言只发一种，非最终决定带申诉按钮，�
 test("地区封禁邮件：只写违反《支持的国家和地区政策》，链接到政策页，不写具体原因", () => {
   for (const lang of ["zh", "en"]) {
     const m = renderBanMail({ lang, kind: "geo", ref: "GS-G-1", appealLink: "http://127.0.0.1/login", policyUrl: "http://127.0.0.1/policy#regions" });
-    assert.match(m.text, lang === "zh" ? /违反我们的支持的国家和地区政策已被停用/ : /Supported Countries and Regions Policy/);
+    assert.match(m.text, lang === "zh" ? /可能违反了我们的支持的国家和地区政策/ : /Supported Countries and Regions Policy/);
     assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/policy#regions"/);
+    // 不放按钮：登录入口和申诉说明是正文里的文字链接
+    assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/login"/);
+    assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/policy#appeals"/);
+    assert.doesNotMatch(m.html, /display:inline-block;padding/);
+    assert.match(m.text, /GS-G-1/);
     assert.doesNotMatch(m.text, /中国|China|IP/);
   }
 });

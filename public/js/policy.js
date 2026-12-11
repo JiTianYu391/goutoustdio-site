@@ -9,9 +9,10 @@
   function apply(l) {
     document.querySelectorAll("[data-lang]").forEach(function (n) { n.hidden = n.getAttribute("data-lang") !== l; });
     document.documentElement.lang = l === "en" ? "en" : "zh-CN";
-    // 锚点 #regions 始终指向当前语言的那一节
-    document.querySelectorAll("article[data-lang] h2").forEach(function (h) {
-      h.id = h.closest("article").getAttribute("data-lang") === l ? "regions" : "regions-" + h.closest("article").getAttribute("data-lang");
+    // 锚点（#regions、#appeals）始终指向当前语言的那一节：每个标题用 data-anchor 记名字
+    document.querySelectorAll("article[data-lang] h2[data-anchor]").forEach(function (h) {
+      var a = h.getAttribute("data-anchor"), hl = h.closest("article").getAttribute("data-lang");
+      h.id = hl === l ? a : a + "-" + hl;
     });
     btn.textContent = l === "en" ? "中文" : "English";
     btn.setAttribute("data-to", l === "en" ? "zh" : "en");

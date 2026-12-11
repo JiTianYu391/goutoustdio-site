@@ -64,21 +64,25 @@ const L10N = {
 };
 
 /**
- * paras：段落数组，每段是字符串，或 [前文, 链接文字, 后文]（链接文字在有 policyUrl 时变成链接）。
+ * paras：段落数组，每段是字符串，或 [前文, 链接文字, 后文]（链接文字在有 policyUrl 时变成链接），
+ * 或由字符串和 { t, href } 混排的数组（{ t, href } 变成指向 href 的文字链接）。
  * button：可选 { href, label }。logoSrc：默认用内嵌附件（cid），截图预览时可以换成 data: 地址。
  */
 export function renderSafeguards({ lang, subject, paras, ref = "", button, policyUrl = "", logoSrc = `cid:${LOGO_CID}` }) {
   const L = L10N[mailLang(lang)];
-  const plain = (p) => (Array.isArray(p) ? p.join("") : p);
+  const seg = (p) => Array.isArray(p) && p.some((x) => x && typeof x === "object");
+  const plain = (p) => (seg(p) ? p.map((x) => (typeof x === "string" ? x : `${x.t} (${x.href})`)).join("") : Array.isArray(p) ? p.join("") : p);
   const text = [L.hello, ...paras.map(plain), button ? `${button.label}${L.colon}${button.href}` : "", L.regards, L.team, ref ? `${L.ref}${ref}` : ""]
     .filter(Boolean).join("\n\n");
 
   const P = "margin:0 0 20px;font-size:16px;line-height:1.6;color:#3d3d3a;white-space:pre-wrap";
-  const link = (t) => (policyUrl ? `<a href="${esc(policyUrl)}" style="color:#3d3d3a;text-decoration:underline">${esc(t)}</a>` : esc(t));
-  const para = (p) => `<p style="${P}">${Array.isArray(p) ? esc(p[0]) + link(p[1]) + esc(p[2]) : esc(p)}</p>`;
+  const a = (href, t) => (href ? `<a href="${esc(href)}" style="color:#3d3d3a;text-decoration:underline">${esc(t)}</a>` : esc(t));
+  const link = (t) => a(policyUrl, t);
+  const para = (p) => `<p style="${P}">${seg(p) ? p.map((x) => (typeof x === "string" ? esc(x) : a(x.href, x.t))).join("")
+    : Array.isArray(p) ? esc(p[0]) + link(p[1]) + esc(p[2]) : esc(p)}</p>`;
   const html = `<div lang="${L.html}" style="background:#faf9f5;padding:40px 16px">
   <div style="font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;max-width:560px;margin:auto;color:#3d3d3a">
-    <div style="text-align:center;margin:0 0 36px"><img src="${esc(logoSrc)}" width="44" height="44" alt="GoutouStdio" style="display:inline-block;width:44px;height:44px;border:0;border-radius:10px"></div>
+    <div style="text-align:center;margin:0 0 40px;white-space:nowrap"><img src="${esc(logoSrc)}" width="30" height="30" alt="" style="display:inline-block;width:30px;height:30px;border:0;vertical-align:middle"><span style="display:inline-block;vertical-align:middle;margin-left:8px;font-size:23px;font-weight:600;letter-spacing:-0.01em;color:#141413">GoutouStdio</span></div>
     <p style="${P}">${esc(L.hello)}</p>
     ${paras.map(para).join("\n    ")}
     ${button ? `<p style="margin:4px 0 24px"><a href="${esc(button.href)}" style="display:inline-block;padding:10px 18px;background:#141413;color:#faf9f5;border-radius:6px;text-decoration:none;font-size:15px;font-weight:500">${esc(button.label)}</a></p>` : ""}
@@ -105,11 +109,17 @@ const splitParas = (s) => String(s || "").split(/\r?\n\s*\r?\n/).map((p) => p.tr
  */
 export function renderBanMail({ lang, kind = "", reason = "", reasonEn = "", final = false, ref = "", appealLink = "", policyUrl = e.USAGE_POLICY_URL || "", logoSrc } = {}) {
   const en = mailLang(lang) === "en";
-  // 地区封禁：只说违反了《支持的国家和地区政策》，链接到 /policy#regions（由调用方传 policyUrl）
-  let paras = kind === "geo"
-    ? (en ? [["Your account has been disabled for being in violation of our ", "Supported Countries and Regions Policy", "."],
-        "If you believe this was a mistake, sign in with this account and submit an appeal, and we will review it."]
-      : [["您的账户因违反我们的", "支持的国家和地区政策", "已被停用。"], "如果您认为这是误判，请用此账户登录并提交申诉，我们会尽快复核。"])
+  // 地区封禁：只说可能违反了《支持的国家和地区政策》，链接到 /policy#regions（由调用方传 policyUrl）。
+  // 不放按钮：登录入口和申诉说明（/policy#appeals）都是正文里的文字链接
+  const geo = kind === "geo";
+  const appealsUrl = policyUrl ? policyUrl.replace(/#.*$/, "") + "#appeals" : "";
+  const signIn = (t) => (appealLink ? { t, href: appealLink } : t);
+  const here = (t) => (appealsUrl ? { t, href: appealsUrl } : t);
+  let paras = geo
+    ? (en ? [["We've found signs that your account may be in violation of our ", "Supported Countries and Regions Policy", ", so we have disabled your access to GoutouStdio."],
+        ["To appeal this decision, ", signIn("sign in to GoutouStdio"), " with this account and you'll be taken to the appeal form. You can read how appeals work ", here("here"), "."]]
+      : [["我们发现您的账户可能违反了我们的", "支持的国家和地区政策", "，因此已停用您对 GoutouStdio 的访问权限。"],
+        ["如需申诉，请用此账户", signIn("登录 GoutouStdio"), "，页面会带您进入申诉表单。申诉流程的说明见", here("这里"), "。"]])
     : splitParas(en ? reasonEn : reason);
   if (!paras.length) {
     paras = en
@@ -124,7 +134,7 @@ export function renderBanMail({ lang, kind = "", reason = "", reasonEn = "", fin
   return renderSafeguards({
     lang, ref, policyUrl, logoSrc, paras,
     subject: en ? (final ? "Final decision on your appeal" : "Your account has been suspended") : (final ? "关于您申诉的最终决定" : "您的账户已被封禁"),
-    button: !final && appealLink ? { href: appealLink, label: en ? "Sign in to appeal" : "登录并提交申诉" } : undefined,
+    button: !geo && !final && appealLink ? { href: appealLink, label: en ? "Sign in to appeal" : "登录并提交申诉" } : undefined,
   });
 }
 export const sendBanMail = (to, opts) => sendSafeguards(to, renderBanMail(opts));

@@ -8,7 +8,7 @@
   <!-- head:start -->
   <link rel="stylesheet" href="css/tokens.css?v=87f53e71">
   <link rel="stylesheet" href="css/style.css?v=28bae9f1">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23d97757'/%3E%3Ctext x='32' y='44' font-size='34' font-weight='700' text-anchor='middle' fill='%23faf9f5' font-family='Georgia,serif'%3EG%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <!-- head:end -->
   <link rel="stylesheet" href="/css/auth.css">
 </head>
@@ -45,7 +45,7 @@
   <a class="skip-link" href="#main">跳到正文</a>
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true"><rect class="m1" x="3" y="4" width="22" height="6" rx="2"/><rect class="m2" x="3" y="11" width="22" height="6" rx="2"/><rect class="m3" x="3" y="18" width="22" height="6" rx="2"/></svg>GoutouStdio</a>
+      <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="7" d="M51 13.5H23L13.5 23V41L23 50.5H41L50.5 41V32H40"/><path class="via" fill="currentColor" fill-rule="evenodd" d="M27.5 32a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0zM31.5 32a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0z"/></svg>GoutouStdio</a>
       <nav class="site-nav" id="site-nav" aria-label="主导航"></nav>
       <div class="header-actions">
         <a class="icon-btn auth-link" id="auth-link" href="/login" title="登录" aria-label="登录"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span class="auth-name">登录</span></a>
@@ -73,10 +73,11 @@
           <p class="doc-toc-title">本页目录</p>
           <ul>
             <li><a href="#regions"><span data-lang="zh">支持的国家和地区</span><span data-lang="en" lang="en" hidden>Supported countries and regions</span></a></li>
+            <li><a href="#appeals"><span data-lang="zh">申诉流程</span><span data-lang="en" lang="en" hidden>Appeals</span></a></li>
           </ul>
         </nav>
         <article class="prose" data-lang="zh">
-          <h2 id="regions">支持的国家和地区政策</h2>
+          <h2 id="regions" data-anchor="regions">支持的国家和地区政策</h2>
           <p>生效日期：2026 年 12 月 11 日</p>
           <p>GoutouStdio 网站、Gnoth 平台以及账号、游戏、下载等相关服务<strong>不向中国大陆（不含香港、澳门和台湾地区）提供</strong>。</p>
           <ul>
@@ -85,10 +86,17 @@
             <li>如果您并不在不支持的地区，但账号因本政策被停用（例如网络线路经过了不支持的地区），可以用该账号登录，在封禁页提交申诉。我们会人工复核，结果通过邮件通知您。</li>
             <li>支持的地区可能会调整，调整时我们会更新本页和生效日期。</li>
           </ul>
+          <h2 id="appeals" data-anchor="appeals">申诉流程</h2>
+          <ol>
+            <li>用被停用的账号登录 GoutouStdio，登录后会直接进入申诉表单。</li>
+            <li>说明情况后提交。每次封禁只能提交一次申诉，请一次写清楚。</li>
+            <li>提交后可以随时登录查看进度。我们会人工复核，结果通过邮件通知您。</li>
+            <li>申诉通过后账号会恢复；因地区政策被停用的账号恢复后，不会再因同一原因被自动停用。</li>
+          </ol>
           <p class="policy-credit">地区判断使用 <a href="https://db-ip.com" rel="noopener" target="_blank">DB-IP</a> 提供的 IP 地理位置数据（CC BY 4.0）。</p>
         </article>
         <article class="prose" data-lang="en" lang="en" hidden>
-          <h2 id="regions-en">Supported Countries and Regions Policy</h2>
+          <h2 id="regions-en" data-anchor="regions">Supported Countries and Regions Policy</h2>
           <p>Effective December 11, 2026</p>
           <p>The GoutouStdio website, the Gnoth platform and related services, including accounts, games and downloads, are <strong>not available in mainland China (excluding Hong Kong, Macau and Taiwan)</strong>.</p>
           <ul>
@@ -97,6 +105,13 @@
             <li>If you are not in an unsupported region but your account was disabled under this policy (for example, because your connection was routed through one), sign in with that account and submit an appeal from the account page. We review every appeal by hand and will email you the result.</li>
             <li>The list of supported regions may change. When it does, we will update this page and its effective date.</li>
           </ul>
+          <h2 id="appeals-en" data-anchor="appeals">Appeals</h2>
+          <ol>
+            <li>Sign in to GoutouStdio with the disabled account. You'll be taken straight to the appeal form.</li>
+            <li>Explain your situation and submit. You can submit one appeal per suspension, so please include everything in it.</li>
+            <li>Sign in at any time to check its status. We review every appeal by hand and will email you the result.</li>
+            <li>If your appeal is accepted, your account is restored. An account restored after a regional suspension won't be suspended automatically again for the same reason.</li>
+          </ol>
           <p class="policy-credit">Region checks use IP geolocation data by <a href="https://db-ip.com" rel="noopener" target="_blank">DB-IP</a> (CC BY 4.0).</p>
         </article>
       </div>
