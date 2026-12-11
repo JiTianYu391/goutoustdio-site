@@ -241,7 +241,7 @@ body.theme-dark {
 .auth-shell { width: 100%; max-width: 21.25rem; margin-inline: auto; display: grid; gap: 1rem; animation: auth-in .45s cubic-bezier(.2,.8,.2,1) both; }
 .auth-logo { justify-self: center; display: grid; place-items: center; width: 3rem; height: 3rem; }
 .auth-logo svg { width: 3rem; height: 3rem; }
-.auth-logo .m1 { fill: var(--pg-ref-violet); } .auth-logo .m2 { fill: var(--pg-accent); } .auth-logo .m3 { fill: var(--pg-ref-cyan); }
+.auth-shell a.auth-logo, .auth-shell a.auth-logo:hover { color: var(--pg-fg-1); }
 .auth-title { text-align: center; font-size: 1.5rem; font-weight: 300; margin: 0; letter-spacing: -.01em; }
 .auth-box { padding: 1rem 1rem 1.25rem; background: color-mix(in srgb, var(--pg-bg-raised) 88%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .auth-box .btn-block { margin-top: 1rem; }
@@ -384,6 +384,8 @@ body.ban-page .auth-wrap::after { display: none; }
   font-size: clamp(1.75rem, 4vw, 2.25rem); font-weight: 500; letter-spacing: -.02em;
 }
 .ban-body { display: grid; gap: 1rem; margin: 0 0 1.75rem; color: var(--ban-body); font-size: 1.0625rem; line-height: 1.75; }
+.ban-policy { margin: -0.75rem 0 1.75rem; font-size: .9375rem; }
+.ban-notice .ban-policy a { color: var(--ban-ink); text-decoration: underline; text-underline-offset: 3px; }
 .ban-body p { margin: 0; white-space: pre-wrap; }
 .ban-note { margin: 0 0 1.25rem; color: var(--ban-muted); font-size: .95rem; line-height: 1.65; }
 .ban-ref { margin: 2rem 0 1.75rem; color: #8a8a85; font-family: "Anthropic Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
@@ -401,3 +403,54 @@ body.ban-page .ban-back a:hover { color: var(--ban-ink) !important; }
 .check { display: flex; align-items: flex-start; gap: .5rem; margin-top: 1rem; font-size: var(--pg-text-sm); color: var(--pg-fg-1); cursor: pointer; }
 .check input { margin-top: .2rem; }
 .check + .field { margin-top: 1rem; }
+
+/* 封禁页：申诉流程（说明 → 表单 → 已收到 → 进度） */
+.ban-eyebrow { margin: 0 0 .5rem; color: var(--ban-muted); font-size: .8rem; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+.ban-actions-row { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 1.5rem; }
+.ban-actions-row .btn { height: 2.6rem; padding: 0 1.1rem; color: #faf9f5; background: var(--ban-ink); border: 1px solid var(--ban-ink); border-radius: 6px; font-weight: 500; font-size: .95rem; cursor: pointer; }
+.ban-actions-row .btn:hover { color: #faf9f5; background: #2b2a27; border-color: #2b2a27; }
+.ban-actions-row .btn.btn-ghost { color: var(--ban-ink); background: transparent; border-color: #d6d3c8; }
+.ban-actions-row .btn.btn-ghost:hover { color: var(--ban-ink); background: #f0eee6; border-color: #c4c1b5; }
+.ban-status-card { display: flex; align-items: center; gap: .6rem; margin: 0 0 1.5rem; padding: .8rem 1rem; background: #fff; border: 1px solid #e3e1d9; border-radius: 8px; color: var(--ban-body); font-size: .95rem; }
+.ban-lock.ban-ok { color: #285a24; }
+.ban-form { margin: 0 0 .5rem; }
+.ban-field { margin: 0 0 1.4rem; padding: 0; border: 0; min-width: 0; }
+.ban-field > label, .ban-field > legend { display: block; margin: 0 0 .5rem; padding: 0; color: var(--ban-ink); font-weight: 600; font-size: .98rem; }
+.ban-optional { margin-left: .5rem; color: var(--ban-muted); font-weight: 400; font-size: .8rem; }
+.ban-readonly { padding: .7rem .85rem; color: var(--ban-muted); background: #f0eee6; border: 1px solid #e3e1d9; border-radius: 6px; font-size: .95rem; }
+.ban-form textarea {
+  display: block; width: 100%; box-sizing: border-box; margin: 0; padding: .75rem .85rem; resize: vertical;
+  color: var(--ban-ink); background: #fff; border: 1px solid #d6d3c8; border-radius: 6px; font: inherit; font-size: 1rem; line-height: 1.6;
+}
+.ban-form textarea:focus { outline: 2px solid #141413; outline-offset: 1px; border-color: #141413; }
+.ban-checks { display: grid; gap: .45rem; }
+.ban-check { display: flex; align-items: flex-start; gap: .6rem; color: var(--ban-body); font-size: .98rem; line-height: 1.5; cursor: pointer; }
+.ban-check input { appearance: none; -webkit-appearance: none; width: 1.05rem; height: 1.05rem; margin: .2rem 0 0; flex: none; border: 1.5px solid #8a8a85; border-radius: 4px; background: #fff center / .75rem no-repeat; cursor: pointer; }
+.ban-check input:checked { border-color: #141413; background-color: #141413; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-5' fill='none' stroke='%23faf9f5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.ban-check input:focus-visible { outline: 2px solid #141413; outline-offset: 2px; }
+.ban-hint { margin: 0 0 1rem; color: var(--ban-muted); font-size: .88rem; line-height: 1.6; }
+.ban-appeal-msg { margin: 0 0 .75rem; color: #b5442c; font-size: .9rem; }
+.ban-appeal-msg:empty { margin: 0; }
+.ban-pill { display: inline-block; padding: .1rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 500; background: #ecebe4; color: #3d3d3a; white-space: nowrap; }
+.ban-pill.is-open, .ban-pill.is-in_progress { background: #f6e6c9; color: #7a4f12; }
+.ban-pill.is-resolved { background: #dcebd8; color: #285a24; }
+
+/* 申诉进度：步骤 + 审核结果 + 已提交内容（表单式，不是对话） */
+.ban-steps { list-style: none; margin: 0 0 1.75rem; padding: 0; display: grid; gap: 0; }
+.ban-step { position: relative; display: grid; grid-template-columns: 1.25rem 1fr; gap: .875rem; padding: 0 0 1.25rem; color: var(--ban-muted); }
+.ban-step:not(:last-child)::before { content: ""; position: absolute; left: calc(.625rem - 1px); top: 1.25rem; bottom: 0; width: 2px; background: #e3e1d9; }
+.ban-step.is-done:not(:last-child)::before { background: var(--ban-ink); }
+.ban-step-dot { width: 1.25rem; height: 1.25rem; border-radius: 50%; border: 2px solid #cfccc2; background: #faf9f5; box-sizing: border-box; margin-top: .125rem; }
+.ban-step.is-done .ban-step-dot { border-color: var(--ban-ink); background: var(--ban-ink); box-shadow: inset 0 0 0 3px #faf9f5; }
+.ban-step.is-current .ban-step-dot { border-color: var(--ban-ink); }
+.ban-step.is-done, .ban-step.is-current { color: var(--ban-ink); }
+.ban-step-title { font-weight: 600; line-height: 1.5; }
+.ban-step-sub { font-size: .875rem; color: var(--ban-muted); margin-top: .125rem; }
+.ban-result { border: 1px solid #e3e1d9; border-radius: 12px; padding: 1rem 1.25rem; margin: 0 0 1.5rem; background: #fff; }
+.ban-result h2 { margin: 0 0 .5rem; font-size: .9375rem; font-weight: 600; color: var(--ban-ink); }
+.ban-result p { margin: 0; white-space: pre-wrap; line-height: 1.7; }
+.ban-submitted { margin: 0 0 1.75rem; border-top: 1px solid #e3e1d9; padding-top: 1rem; }
+.ban-submitted summary { cursor: pointer; font-weight: 600; color: var(--ban-ink); }
+.ban-submitted-body { margin-top: .875rem; }
+.ban-submitted-time { font-size: .8125rem; color: var(--ban-muted); margin-bottom: .25rem; }
+.ban-submitted-body p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: .9375rem; }

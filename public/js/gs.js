@@ -170,7 +170,10 @@
   }
 
   function raw(method, url, body) {
-    return fetch(url, { method: method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {},
+    // X-Client-Lang：浏览器语言，服务器据此决定给这个账号发中文还是英文通知邮件
+    var h = { "X-Client-Lang": (navigator.language || "").slice(0, 35) };
+    if (body) h["Content-Type"] = "application/json";
+    return fetch(url, { method: method, credentials: "same-origin", headers: h,
       body: body ? JSON.stringify(body) : undefined })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); });
   }

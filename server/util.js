@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import rateLimit from "express-rate-limit";
 import { db, siteSecret } from "./db.js";
 import * as A from "./auth.js";
-import { sendNotice } from "./mail.js";
+import { sendNotice, sendBanMail } from "./mail.js";
+import { banList, countryOf } from "./geo.js";
 
 export const HOUR = 3600 * 1000;
 export const str = (v) => (typeof v === "string" ? v : "");
@@ -26,6 +27,87 @@ export const needVerified = (req, res, next) => (req.user.email_verified ? next(
 /** 敏感操作：10 分钟内需确认过密码。前端收到 sudo:true 会弹出确认框后重试 */
 export const needSudo = (req, res, next) =>
   req.user.sudo_until > Date.now() ? next() : res.status(403).json({ error: "请先确认密码", sudo: true });
+
+/** 被封禁用户通过身份验证后：返回封禁信息；不是最终决定时同时发一个只能用于申诉的短期会话 */
+export function banResponse(res, u) {
+  const canAppeal = !u.ban_final;
+  if (canAppeal) {
+    res.cookie(A.APPEAL_COOKIE, A.createAppealSession(u.id), {
+      httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/api/appeal", maxAge: A.APPEAL_MS,
+    });
+  }
+  return res.status(403).json({
+    error: "账号已被封禁", banned: true,
+    reason: u.ban_reason || "", final: !!u.ban_final,
+    appealUrl: u.ban_appeal_url || "", ref: u.ban_ref || "", appeal: canAppeal,
+    policyUrl: u.ban_kind === "geo" ? GEO_POLICY_PATH : "", policyText: u.ban_kind === "geo" ? "支持的国家和地区政策" : "",
+  });
+}
+
+/**
+ * 浏览器语言：前端在每个请求里带 X-Client-Lang（navigator.language），没有就看 Accept-Language。
+ * 只分中文和英文：zh 开头算中文，其他语言一律英文；什么都没有时返回 ""（保持原值）。
+ */
+export function clientLang(req) {
+  const raw = str(req.get?.("x-client-lang")) || str(req.get?.("accept-language")).split(",")[0];
+  const tag = raw.trim().toLowerCase();
+  if (!tag || tag === "*") return "";
+  return tag.startsWith("zh") ? "zh" : "en";
+}
+/** 记录用户语言（有变化才写库） */
+export function noteLang(req, u) {
+  const lang = clientLang(req);
+  if (u && lang && u.lang !== lang) { db.prepare("UPDATE users SET lang=? WHERE id=?").run(lang, u.id); u.lang = lang; }
+  return u;
+}
+
+// ---- 按地区自动封禁：GoutouStdio 不向中国大陆提供服务 ----
+// 按访问者真实 IP（req.ip，FadeHost 反代后由 trust proxy 从 X-Forwarded-For 取）查 IP 国家库（server/geo.js）。
+// 国家代码是 ISO 3166-1：香港 HK、澳门 MO、台湾 TW 各有自己的代码，不算 CN。
+// GEO_BAN_COUNTRIES 默认 "CN"，设为空字符串即关闭。只看访问者 IP 所在地，不看语言、时区、字体等浏览器特征。
+// 以后如果套了 Cloudflare，可设 GEO_TRUST_CF_HEADER=1 直接用它的 CF-IPCountry 头（没套时这个头可以被伪造，默认不信）。
+export function visitorCountry(req) {
+  if (process.env.GEO_TRUST_CF_HEADER === "1") {
+    const c = str(req.get?.("cf-ipcountry")).trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(c)) return c;
+  }
+  return countryOf(req.ip);
+}
+export function geoBlocked(req) {
+  const list = banList();
+  if (!list.length) return "";
+  const c = visitorCountry(req);
+  return c && list.includes(c) ? c : "";
+}
+const isAdminUser = (u) => {
+  const want = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  return u.role === "admin" || !!u.admin_manual || !!(want && String(u.email || "").toLowerCase() === want);
+};
+// 理由只写违反了哪条政策，不写具体判断依据；政策全文在 /policy#regions
+export const GEO_POLICY_PATH = "/policy#regions";
+export const GEO_REASON = {
+  zh: "您的账户因违反我们的《支持的国家和地区政策》已被停用。",
+  en: "Your account has been disabled for being in violation of our Supported Countries and Regions Policy.",
+};
+/**
+ * 已登录（或刚通过身份验证）的用户从受限地区访问时自动封禁。管理员、已被封禁的、被管理员解封过的地区封禁账号除外。
+ * 返回最新的用户行；没封禁时原样返回。
+ */
+export function geoAutoBan(req, u) {
+  if (!u || u.banned || u.geo_exempt || !geoBlocked(req)) return u;
+  const full = getUser(u.id);
+  if (!full || full.banned || full.geo_exempt || isAdminUser(full)) return u;
+  noteLang(req, full);
+  const now = Date.now();
+  const ref = `GS-${now.toString(36).toUpperCase()}-${full.id}`;
+  db.prepare(`UPDATE users SET banned=1, ban_reason=?, ban_reason_en=?, ban_final=0, ban_appeal_url='', ban_ref=?, banned_at=?, banned_by=NULL, ban_kind='geo' WHERE id=?`)
+    .run(GEO_REASON.zh, GEO_REASON.en, ref, now, full.id);
+  db.prepare("INSERT INTO ban_events (user_id, action, reason, final, created_by, created_at) VALUES (?, 'ban', ?, 0, NULL, ?)")
+    .run(full.id, `auto:geo:${geoBlocked(req)} ip=${req.ip || ""}`, now);
+  A.destroyUserSessions(full.id);
+  mailLater(sendBanMail(full.email, { lang: full.lang, kind: "geo", ref, appealLink: `${base(req)}/login`, policyUrl: base(req) + GEO_POLICY_PATH }));
+  return getUser(full.id);
+}
 
 export const getUser = (id) => db.prepare("SELECT * FROM users WHERE id=?").get(id);
 export const pubUser = (u) => ({

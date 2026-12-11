@@ -4,12 +4,13 @@ import { verify as totpVerify } from "otplib";
 import { db } from "../db.js";
 import * as A from "../auth.js";
 import { sendNotice } from "../mail.js";
-import { str, USER_RE, MAIL_RE, EXAM_NO_RE, HOUR, authLimit, need, base, getUser, pubUser, syncAdmin, sendVerify, mailLater } from "../util.js";
+import { str, USER_RE, MAIL_RE, EXAM_NO_RE, HOUR, authLimit, need, base, getUser, pubUser, syncAdmin, sendVerify, mailLater, banResponse, noteLang, geoAutoBan, geoBlocked } from "../util.js";
 
 const r = Router();
 const mfaCookie = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/api/login", maxAge: 5 * 60 * 1000 };
 
 r.post("/register", authLimit, async (req, res) => {
+  if (geoBlocked(req)) return res.status(403).json({ error: "GoutouStdio 不向中国大陆提供服务，无法在中国大陆注册账号。" });
   const username = str(req.body.username).trim(), email = str(req.body.email).trim(), password = str(req.body.password);
   if (!USER_RE.test(username)) return res.status(400).json({ error: "用户名为 2–24 位字母、数字、中文、_ 或 -" });
   if (!MAIL_RE.test(email)) return res.status(400).json({ error: "邮箱格式不正确" });
@@ -18,11 +19,19 @@ r.post("/register", authLimit, async (req, res) => {
   const hash = await A.hashPassword(password);
   const uid = Number(db.prepare("INSERT INTO users (username,email,password_hash,role,created_at) VALUES (?,?,?,?,?)")
     .run(username, email, hash, "user", Date.now()).lastInsertRowid);
+  noteLang(req, getUser(uid));
   db.prepare("INSERT OR IGNORE INTO subscriptions (user_id, topic) VALUES (?, 'replies')").run(uid); // 回复提醒默认开启
   sendVerify(req, uid, email);
   A.setCookie(res, A.createSession(uid, req));
   res.status(201).json({ user: pubUser(getUser(uid)) });
 });
+
+/** 身份验证全部通过后：记下浏览器语言，按地区检查；被封禁时返回封禁信息（返回 true 表示已响应） */
+export function bannedAfterAuth(req, res, u) {
+  u = geoAutoBan(req, noteLang(req, u));
+  if (u.banned) { banResponse(res, u); return true; }
+  return false;
+}
 
 function finishLogin(req, res, uid) {
   syncAdmin(uid);
@@ -41,15 +50,12 @@ r.post("/login", authLimit, async (req, res) => {
   // 用户不存在时也做一次哈希，避免时序差异泄露账号是否存在
   const ok = u ? await A.verifyPassword(password, u.password_hash) : (await A.hashPassword(password), false);
   if (!ok) return res.status(401).json({ error: "账号或密码错误" });
-  if (u.banned) return res.status(403).json({
-    error: "账号已被封禁", banned: true,
-    reason: u.ban_reason || "", final: !!u.ban_final,
-    appealUrl: u.ban_appeal_url || "", ref: u.ban_ref || "",
-  });
+  // 开了两步验证的账号先过第二因素，再显示封禁信息和申诉入口
   if (u.totp_secret) {
     res.cookie(A.MFA_COOKIE, A.createMfaPending(u.id), mfaCookie);
     return res.json({ mfa: "totp" });
   }
+  if (bannedAfterAuth(req, res, u)) return;
   finishLogin(req, res, u.id);
 });
 
@@ -69,6 +75,8 @@ r.post("/login/2fa", authLimit, async (req, res) => {
   }
   if (!ok) { A.bumpMfaAttempt(p.id); return res.status(401).json({ error: "验证码错误" }); }
   A.clearMfaPending(p.id);
+  res.clearCookie(A.MFA_COOKIE, { path: "/api/login" });
+  if (bannedAfterAuth(req, res, u)) return;
   finishLogin(req, res, u.id);
 });
 

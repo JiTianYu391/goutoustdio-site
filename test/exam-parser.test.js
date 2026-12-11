@@ -477,7 +477,7 @@ test("全站主导航收敛为单一配置文件 nav-config.js", () => {
     ...readdirSync(pubDir).filter((f) => f.endsWith(".html")).map((f) => path.join(pubDir, f)),
     ...readdirSync(path.join(pubDir, "ota")).filter((f) => f.endsWith(".html")).map((f) => path.join(pubDir, "ota", f)),
   ];
-  assert.equal(mainPages.length, 23);
+  assert.equal(mainPages.length, 24); // 含 policy.html（政策页）
 
   for (const file of mainPages) {
     const html = readFileSync(file, "utf8");

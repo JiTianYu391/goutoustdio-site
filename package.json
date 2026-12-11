@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node server/index.js",
     "app:create": "node scripts/create-app.mjs",
-    "test": "node --test --test-reporter=spec test/*.test.js"
+    "test": "node --test --test-reporter=spec test/*.test.js",
+    "geo:update": "node scripts/update-geoip.mjs"
   },
   "dependencies": {
     "@simplewebauthn/browser": "^14.0.0",

@@ -37,7 +37,7 @@ export function destroyUserSessions(userId, exceptToken) {
 }
 export function sessionUser(token) {
   if (!token) return null;
-  const row = db.prepare(`SELECT u.id, u.username, u.email, u.role, u.email_verified, u.display_name, u.bio, u.created_at, u.banned, u.totp_secret, s.expires_at, s.last_seen, s.sudo_until, s.id AS sid
+  const row = db.prepare(`SELECT u.id, u.username, u.email, u.role, u.email_verified, u.display_name, u.bio, u.created_at, u.banned, u.totp_secret, u.lang, u.geo_exempt, s.expires_at, s.last_seen, s.sudo_until, s.id AS sid
     FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?`).get(sha(token));
   if (!row) return null;
   if (row.expires_at < Date.now() || row.banned) { destroySession(token); return null; }
@@ -116,6 +116,24 @@ export function getMfaPending(token) {
 }
 export function bumpMfaAttempt(id) { db.prepare("UPDATE mfa_pending SET attempts=attempts+1 WHERE id=?").run(id); }
 export function clearMfaPending(id) { db.prepare("DELETE FROM mfa_pending WHERE id=?").run(id); }
+
+// ---- 封禁申诉会话：被封禁用户通过密码（和两步验证）后拿到，只能访问 /api/appeal ----
+export const APPEAL_COOKIE = "gs_appeal";
+export const APPEAL_MS = 2 * 3600 * 1000;
+export function createAppealSession(userId) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  db.prepare("DELETE FROM appeal_sessions WHERE user_id=? OR expires_at<?").run(userId, Date.now());
+  db.prepare("INSERT INTO appeal_sessions (id,user_id,expires_at) VALUES (?,?,?)").run(sha(token), userId, Date.now() + APPEAL_MS);
+  return token;
+}
+/** 申诉会话对应的用户：仍处于封禁、且不是最终决定才有效 */
+export function appealUser(token) {
+  if (!token) return null;
+  const r = db.prepare(`SELECT u.*, a.expires_at AS appeal_expires FROM appeal_sessions a JOIN users u ON u.id=a.user_id WHERE a.id=?`).get(sha(token));
+  if (!r || r.appeal_expires < Date.now() || !r.banned || r.ban_final) return null;
+  return r;
+}
+export function destroyAppealSessions(userId) { db.prepare("DELETE FROM appeal_sessions WHERE user_id=?").run(userId); }
 
 // ---- 恢复码：10 个一次性码，库里只存哈希 ----
 export function newRecoveryCodes(userId) {

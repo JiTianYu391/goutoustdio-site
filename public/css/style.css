@@ -210,14 +210,9 @@ strong { font-weight: 700; }
   white-space: nowrap;
 }
 .brand:hover { color: var(--pg-fg-1); }
-.brand-mark { width: 1.75rem; height: 1.75rem; flex: none; overflow: visible; }
-.brand-mark rect { transform-box: fill-box; transform-origin: left center; transition: transform var(--pg-dur-3) var(--pg-ease-spring); }
-.brand-mark .m1 { fill: var(--pg-fg-1); }
-.brand-mark .m2 { fill: var(--pg-brand); }
-.brand-mark .m3 { fill: var(--pg-brand-2); }
-.brand:hover .m1 { transform: scaleX(0.72); }
-.brand:hover .m2 { transform: scaleX(0.86); transition-delay: 40ms; }
-.brand:hover .m3 { transform: scaleX(0.6); transition-delay: 80ms; }
+.brand-mark { width: 1.75rem; height: 1.75rem; flex: none; color: var(--pg-fg-1); }
+.brand-mark .via { transform-box: fill-box; transform-origin: center; transition: transform var(--pg-dur-3) var(--pg-ease-spring), color var(--pg-dur-3); }
+.brand:hover .brand-mark .via { transform: scale(1.25); color: var(--pg-brand); }
 
 .site-nav { position: relative; margin-left: auto; }
 .site-nav > ul {
@@ -1808,3 +1803,9 @@ html.has-toc { scroll-padding-top: calc(var(--pg-header-h) + 3.5rem); }
   body::after, .hero::before, .hero::after { display: none; }
   .section { padding-block: var(--pg-space-5); }
 }
+
+/* 政策页 /policy */
+.policy-switch { margin-top: var(--pg-space-4); }
+.policy-switch .link-btn { background: none; border: 0; padding: 0; color: var(--pg-fg-2); font: inherit; font-size: .9375rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.policy-switch .link-btn:hover { color: var(--pg-fg-1); }
+.policy-credit { color: var(--pg-fg-3); font-size: .875rem; }
