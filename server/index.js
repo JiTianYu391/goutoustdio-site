@@ -21,6 +21,8 @@ import oauthRoutes, { oauthCleanup, SCOPES } from "./oauth.js";
 import paymentRoutes, { deliverDueEvents, paymentsCleanup } from "./payments.js";
 import gnothRoutes, { gnothDiscoveryHandler, attachGnothPresence, ensureOfficialGnothClient } from "./gnoth/index.js";
 import { attachGameServer } from "./game/index.js";
+import { readFile } from "node:fs/promises";
+import { POLICIES } from "./policies.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 8080;
@@ -166,7 +168,19 @@ app.get(["/gnoth", "/gnoth/:tab"], page("gnoth.html"));
 app.get(["/exam", "/exam/:tab"], page("exam.html"));
 app.get(["/support", "/support/:id"], page("support.html"));
 app.get("/u/:username", page("user.html"));
-app.get(["/policy", "/policy.html"], page("policy.html"));
+// 政策：/policy 是总览，/policy/<slug> 是单份政策，都用同一个 policy.html。
+// 服务端在 <html> 上标出当前是哪份（CSS 据此只显示这一份，不靠脚本），并设好中文标题
+const policyPage = async (req, res, next) => {
+  const slug = req.params.slug || "index";
+  if (slug !== "index" && !Object.hasOwn(POLICIES, slug)) return next();
+  try {
+    let html = await readFile(path.join(pub, "policy.html"), "utf8");
+    html = html.replace('<html lang="zh-CN">', `<html lang="zh-CN" data-policy="${slug}">`);
+    if (slug !== "index") html = html.replace("<title>政策 | GoutouStdio</title>", `<title>${POLICIES[slug].zh} | GoutouStdio</title>`);
+    res.type("html").send(html);
+  } catch (err) { next(err); }
+};
+app.get(["/policy", "/policy.html", "/policy/:slug"], policyPage);
 // ---------- SpaceOS 包仓库：持久盘上的静态文件 ----------
 // /data 是 FadeHost 的持久盘，redeploy 不会清空；包文件不提交进 Git。
 app.use("/spaceos/repo", express.static(repoDir, {

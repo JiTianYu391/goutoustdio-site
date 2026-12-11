@@ -91,6 +91,7 @@
             { label: "问题反馈", href: "/support", match: ["/support"], desc: "提交工单与 Bug 报告", icon: "#i-mail" },
             { label: "GitHub", href: "https://github.com/ViudiraTech", external: true, desc: "查看全部开源仓库代码", icon: "#i-code" },
             { label: "联系我们", href: "/#contact", desc: "小组介绍与邮件联系方式", icon: "#i-info" },
+            { label: "政策", href: "/policy", match: ["/policy"], desc: "服务条款、隐私、退款等政策", icon: "#i-shield" },
           ],
         },
       ],

@@ -3,7 +3,7 @@ import { Router } from "express";
 import { db } from "../db.js";
 import * as A from "../auth.js";
 import { sendNotice, sendBanMail, sendUnbanMail } from "../mail.js";
-import { str, TOPICS, needAdmin, base, unsubLink, visitorCountry, geoBlocked } from "../util.js";
+import { str, TOPICS, needAdmin, base, unsubLink, visitorCountry, geoBlocked, GEO_POLICY_PATH } from "../util.js";
 import { geoStatus } from "../geo.js";
 
 const r = Router();
@@ -69,7 +69,7 @@ r.post("/users/:id/ban", (req, res) => {
     const emailed = !!req.body.sendEmail;
     if (emailed) {
       sendUnbanMail(u.email, { lang: u.lang, kind: u.ban_kind, ref: u.ban_ref, bannedAt: u.banned_at, appealed: appeals.length > 0,
-        ...(u.ban_kind === "geo" ? { policyUrl: base(req) + "/policy#regions" } : {}) })
+        policyUrl: u.ban_kind === "geo" ? base(req) + GEO_POLICY_PATH : process.env.USAGE_POLICY_URL || base(req) + "/policy/conduct" })
         .catch((err) => console.warn("[admin] 解封邮件发送失败：", err.message));
     }
     return res.json({ ok: true, ref: u.ban_ref || "", emailed, appealed: appeals.length > 0 });
@@ -94,7 +94,8 @@ r.post("/users/:id/ban", (req, res) => {
     const site = (process.env.SITE_URL || "").replace(/\/$/, "");
     // 站内申诉都在封禁页完成：用被封禁的账号登录后，封禁页会引导到申诉表单
     const appealLink = /^https?:\/\//.test(appealUrl) ? appealUrl : site + "/login";
-    sendBanMail(u.email, { lang: u.lang, reason, reasonEn, final: !!final, ref, appealLink })
+    sendBanMail(u.email, { lang: u.lang, reason, reasonEn, final: !!final, ref, appealLink,
+      policyUrl: process.env.USAGE_POLICY_URL || base(req) + "/policy/conduct" })
       .catch((err) => console.warn("[admin] 封禁邮件发送失败：", err.message));
   }
   res.json({ ok: true, ref });

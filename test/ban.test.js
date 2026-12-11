@@ -14,6 +14,7 @@ process.env.ADMIN_EMAIL = "admin@example.com";
 const { app } = await import("../server/index.js");
 const { db } = await import("../server/db.js");
 const { syncAdmin } = await import("../server/util.js");
+const { POLICIES } = await import("../server/policies.js");
 
 let server, base, adminCookie, user;
 const cookiesFrom = (r) => r.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
@@ -282,12 +283,12 @@ test("封禁邮件：按语言只发一种，非最终决定带申诉按钮，�
 
 test("地区封禁邮件：只写违反《支持的国家和地区政策》，链接到政策页，不写具体原因", () => {
   for (const lang of ["zh", "en"]) {
-    const m = renderBanMail({ lang, kind: "geo", ref: "GS-G-1", appealLink: "http://127.0.0.1/login", policyUrl: "http://127.0.0.1/policy#regions" });
+    const m = renderBanMail({ lang, kind: "geo", ref: "GS-G-1", appealLink: "http://127.0.0.1/login", policyUrl: "http://127.0.0.1/policy/regions" });
     assert.match(m.text, lang === "zh" ? /可能违反了我们的支持的国家和地区政策/ : /Supported Countries and Regions Policy/);
-    assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/policy#regions"/);
+    assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/policy\/regions"/);
     // 不放按钮：登录入口和申诉说明是正文里的文字链接
     assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/login"/);
-    assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/policy#appeals"/);
+    assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/policy\/enforcement#appeals"/);
     assert.doesNotMatch(m.html, /display:inline-block;padding/);
     assert.match(m.text, /GS-G-1/);
     assert.doesNotMatch(m.text, /中国|China|IP/);
@@ -364,7 +365,7 @@ test("已登录用户从中国大陆访问：自动封禁，理由只写政策�
   const login = await req("POST", "/api/login", { identifier: "cnuser", password: "password123" }, { ip: CN_IP });
   assert.equal(login.status, 403);
   assert.equal(login.json.appeal, true);
-  assert.equal(login.json.policyUrl, "/policy#regions");
+  assert.equal(login.json.policyUrl, "/policy/regions");
   const ap = await req("POST", "/api/appeal", { reason: "我在美国，只是网络线路经过国内。" }, { cookie: login.cookie, ip: CN_IP });
   assert.equal(ap.status, 201);
 
@@ -416,8 +417,23 @@ test("GEO_BAN_COUNTRIES 为空时关闭地区封禁；管理员可以自检拿�
   assert.equal(g.json.db.ready, true);
 });
 
-test("政策页可以打开", async () => {
+test("政策页：总览和每份政策都能打开，未知的返回 404", async () => {
   const r = await fetch(`${base}/policy`);
   assert.equal(r.status, 200);
-  assert.match(await r.text(), /支持的国家和地区政策/);
+  const idx = await r.text();
+  assert.match(idx, /<html lang="zh-CN" data-policy="index">/);
+  for (const slug of Object.keys(POLICIES)) {
+    assert.match(idx, new RegExp(`href="/policy/${slug}"`));
+    const p = await fetch(`${base}/policy/${slug}`);
+    assert.equal(p.status, 200, slug);
+    const html = await p.text();
+    assert.match(html, new RegExp(`data-policy="${slug}">`));
+    assert.match(html, new RegExp(`<title>${POLICIES[slug].zh} \\| GoutouStdio</title>`));
+    // 每份都有中英文两篇正文
+    assert.match(html, new RegExp(`class="policy-doc" data-policy="${slug}">\\s*<article class="prose" data-lang="zh">[\\s\\S]*?data-lang="en"`));
+  }
+  // /policy/<slug> 下不能有相对地址（会解析到 /policy/ 下面）
+  assert.doesNotMatch(idx, /(?:href|src)="(?!\/|#|https?:|mailto:)/);
+  assert.match(idx, /data-anchor="appeals"/);
+  assert.equal((await fetch(`${base}/policy/nope`)).status, 404);
 });
