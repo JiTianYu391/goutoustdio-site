@@ -81,7 +81,7 @@
       <ul>
         <li><b>四种发行类型</b>：<code>standard</code>（正式发行码，仅游戏已上架可兑换）、<code>beta_override</code>（测试/媒体覆盖码，可提前激活未上架游戏）、<code>promo</code>（限时活动多人公码，支持自定义口令与 <code>maxUses</code>，每账号限领 1 次）、<code>dev_comp</code>（内部 QA 码）。</li>
         <li><b>孤儿 DLC 保护</b>：兑换 DLC 码时若账号未拥有本体（且码未捆绑本体），返回 <code>409 DLC_MISSING_BASE_GAME</code> 与本体信息，绝不消耗激活码。</li>
-        <li><b>分享与客户端深链</b>：网页直达 <code>https://goutoustdio.top/gnoth/redeem?code=XXXX-XXXX-XXXX-XXXX</code>，原生客户端协议 <code>gnoth://redeem/&lt;code&gt;</code>。</li>
+        <li><b>分享与客户端深链</b>：分享链接 <code>https://goutoustdio.top/gnoth/redeem?code=XXXX-XXXX-XXXX-XXXX</code> 会跳到客户端下载页，并提示用客户端打开（网页版已下线）；原生客户端协议 <code>gnoth://redeem?code=&lt;code&gt;</code>。</li>
         <li><b>开发者与管理员批次管理</b>：开发者可调用 <code>POST /dev/apps/:appId/keys</code> 签发批次、<code>.../keys/lookup</code> 客服单码排障与 <code>.../keys/revoke</code> 批量作废；平台管理员可通过 <code>GET/POST /admin/keys</code>、<code>/admin/keys/lookup</code> 与 <code>/admin/keys/revoke</code> 为全站任意应用新增、查询或作废 CD-Key（均支持可选 <code>revokeEntitlements: true</code> 追溯收回通过该码获取的库内权限，不影响已购正版）。</li>
       </ul>
 

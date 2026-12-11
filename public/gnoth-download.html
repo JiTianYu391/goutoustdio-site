@@ -4,14 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>下载 Gnoth 客户端 · Windows、macOS、Linux</title>
-  <meta name="description" content="Gnoth 桌面客户端：商店、游戏库、下载管理、云存档、成就和好友，一个窗口全搞定。支持 Windows、macOS 和 Linux（deb / AppImage）。">
+  <meta name="description" content="Gnoth 桌面客户端：商店、游戏库、下载、云存档、成就和好友都在客户端里。支持 Windows、macOS 和 Linux（deb / AppImage）。">
   <!-- head:start -->
   <link rel="stylesheet" href="/css/tokens.css?v=87f53e71">
   <link rel="stylesheet" href="/css/style.css?v=28bae9f1">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <!-- head:end -->
   <link rel="stylesheet" href="/css/auth.css">
-  <link rel="stylesheet" href="/css/gnoth-download.css?v=1">
+  <link rel="stylesheet" href="/css/gnoth-download.css?v=2">
 </head>
 <body>
   <!-- chrome:start -->
@@ -47,6 +47,7 @@
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><circle cx="17" cy="9.5" r="2.5"/><path d="M15.6 14.7c2.3.1 4.2 1.4 4.9 4.3"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M16 7l2.5 2.5M14 9l2 2"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></symbol>
   </svg>
   <a class="skip-link" href="#main">跳到正文</a>
@@ -64,24 +65,29 @@
   <script src="/js/nav-config.js"></script>
   <!-- chrome:end -->
   <main id="main" class="gd">
-    <section class="gd-hero">
-      <div class="gd-hero-glow" aria-hidden="true"></div>
+    <section class="gd-hero" id="gd-hero">
+      <div class="gd-hero-light" aria-hidden="true"></div>
+      <div class="gd-hero-grid" aria-hidden="true"></div>
       <div class="container gd-hero-inner">
-        <div class="gd-hero-copy">
-          <p class="gd-kicker"><span class="gd-dot" aria-hidden="true"></span>Gnoth 桌面客户端 · 预览版 <span id="gd-version">0.1.0</span></p>
-          <h1>你的游戏，<br>都在一个窗口里。</h1>
-          <p class="gd-lede">商店、游戏库、下载、云存档、成就和好友，打开就能玩。用 Rust 和系统自带的 WebView 构建，安装包只有十几 MB，不带 Node，也不常驻吃内存。</p>
-          <div class="gd-cta" id="gd-cta">
-            <a class="gd-btn gd-btn-primary" id="gd-primary" href="#platforms">
-              <svg class="icon" aria-hidden="true"><use id="gd-primary-icon" href="#i-download"/></svg>
-              <span><strong id="gd-primary-label">下载 Gnoth</strong><small id="gd-primary-meta">选择你的系统</small></span>
-            </a>
-            <a class="gd-btn gd-btn-ghost" href="#platforms">其他系统与格式</a>
-          </div>
-          <p class="gd-fine" id="gd-fine">免费。需要 GoutouStdio 账号登录。</p>
+        <a class="gd-admin" id="gd-admin" href="/gnoth/dev" hidden data-intro>游戏管理台<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <div class="gd-appicon" data-intro aria-hidden="true">
+          <svg viewBox="0 0 64 64"><path fill="currentColor" fill-rule="evenodd" d="M8 58V30a24 24 0 0 1 48 0v28zM23 58V33a9 9 0 0 1 18 0v25z"/></svg>
+          <i class="gd-appicon-sheen"></i>
         </div>
-
-        <figure class="gd-shot" aria-label="Gnoth 客户端界面示意">
+        <p class="gd-eyebrow" data-intro>Gnoth 桌面客户端<span class="gd-sep"></span>预览版 <span id="gd-version">0.1.0</span></p>
+        <h1 class="gd-title" id="gd-title">一个窗口，<br>装下你所有的游戏。</h1>
+        <p class="gd-lede" data-intro>商店、游戏库、下载、云存档、成就和好友，都在客户端里。安装包十几 MB，用系统自带的网页引擎，不常驻占内存。</p>
+        <div class="gd-cta" data-intro>
+          <a class="gd-btn" id="gd-primary" href="#platforms">
+            <svg class="icon" aria-hidden="true"><use id="gd-primary-icon" href="#i-download"/></svg>
+            <span><strong id="gd-primary-label">下载 Gnoth</strong><small id="gd-primary-meta">Windows · macOS · Linux</small></span>
+          </a>
+        </div>
+        <p class="gd-alt" data-intro><a href="#platforms">其他系统和安装格式</a><span class="gd-sep"></span><span id="gd-fine">免费，用 GoutouStdio 账号登录</span></p>
+        <p class="gd-notice" id="gd-notice" role="status" hidden></p>
+      </div>
+      <div class="container gd-stage">
+        <div class="gd-shot" id="gd-shot" role="img" aria-label="Gnoth 客户端界面示意">
           <div class="gd-window">
             <div class="gd-titlebar"><span></span><span></span><span></span><em>Gnoth</em></div>
             <div class="gd-app">
@@ -91,137 +97,119 @@
                 <i class="gd-app-avatar"></i>
               </aside>
               <div class="gd-app-main">
+                <div class="gd-app-top"><span class="gd-app-search"></span><span class="gd-app-chip is-on">全部</span><span class="gd-app-chip">最近</span><span class="gd-app-chip">已安装</span></div>
                 <div class="gd-app-hero">
                   <div>
-                    <small>本周推荐</small>
-                    <strong>星海突围</strong>
-                    <span class="gd-app-play">▶ 开始游戏</span>
+                    <small>继续游玩</small>
+                    <strong>GS 仓库枪战</strong>
+                    <span class="gd-app-play">开始游戏</span>
                   </div>
                 </div>
                 <div class="gd-app-row">
-                  <div class="gd-tile gd-tile-1"></div>
-                  <div class="gd-tile gd-tile-2"></div>
-                  <div class="gd-tile gd-tile-3"></div>
-                  <div class="gd-tile gd-tile-4"></div>
+                  <div class="gd-tile gd-tile-1"><b>星海突围</b></div>
+                  <div class="gd-tile gd-tile-2"><b>回声</b></div>
+                  <div class="gd-tile gd-tile-3"><b>零号站</b></div>
+                  <div class="gd-tile gd-tile-4"><b>苔原</b></div>
                 </div>
                 <div class="gd-app-dl">
-                  <span>正在下载 · 星海突围 1.4.2</span>
-                  <div class="gd-bar"><i></i></div>
-                  <span class="gd-app-dl-n">68% · 24.6 MB/s</span>
+                  <span>正在更新 · 星海突围 1.4.2</span>
+                  <div class="gd-bar"><i id="gd-bar"></i></div>
+                  <span class="gd-app-dl-n"><b id="gd-bar-n">68</b>% · 24.6 MB/s</span>
                 </div>
               </div>
             </div>
           </div>
-        </figure>
+        </div>
       </div>
     </section>
 
     <section class="gd-section" id="features">
       <div class="container">
         <header class="gd-head">
-          <h2>像 Steam 一样完整，比它轻得多</h2>
-          <p>客户端接入了 Gnoth 平台的全部接口，网页版能做的，桌面端都能做，还多了下载和启动。</p>
+          <p class="gd-label">客户端里有什么</p>
+          <h2>该有的都有，<br>多余的都没有。</h2>
         </header>
-        <div class="gd-features">
-          <article class="gd-feat gd-feat-wide">
-            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-library"/></svg></span>
-            <h3>游戏库</h3>
-            <p>已拥有的游戏按最近游玩排列，一键安装、更新、启动。游玩时长自动记录。</p>
-          </article>
-          <article class="gd-feat">
-            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg></span>
-            <h3>分块增量更新</h3>
-            <p>只下载改动的部分，每一块都做 SHA-256 校验，断网后接着下。</p>
-          </article>
-          <article class="gd-feat">
-            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg></span>
-            <h3>云存档</h3>
-            <p>换电脑也能接着玩，存档跟着账号走。</p>
-          </article>
-          <article class="gd-feat">
-            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg></span>
-            <h3>成就与排行榜</h3>
-            <p>解锁进度、全球稀有度和好友排名一目了然。</p>
-          </article>
-          <article class="gd-feat">
-            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg></span>
-            <h3>好友与在线状态</h3>
-            <p>看到谁在线、谁在玩什么，实时更新。</p>
-          </article>
-          <article class="gd-feat">
-            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg></span>
-            <h3>激活码兑换</h3>
-            <p>输入激活码先预览游戏，确认后直接入库。</p>
-          </article>
-          <article class="gd-feat gd-feat-wide">
-            <span class="gd-ico"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></span>
-            <h3>网页一键唤起</h3>
-            <p>在网页商店点「在客户端中打开」，或者点别人发来的 gnoth:// 链接，客户端会直接跳到对应的游戏或兑换页。</p>
-          </article>
-        </div>
+        <ul class="gd-features">
+          <li class="gd-feat"><svg class="icon" aria-hidden="true"><use href="#i-library"/></svg><h3>游戏库</h3><p>已拥有的游戏按最近游玩排列，一键安装、更新、启动，游玩时长自动记录。</p></li>
+          <li class="gd-feat"><svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg><h3>分块增量更新</h3><p>只下载改动的部分，每一块都做 SHA-256 校验，断网后接着下。</p></li>
+          <li class="gd-feat"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg><h3>云存档</h3><p>存档跟着账号走，换台电脑也能接着玩。</p></li>
+          <li class="gd-feat"><svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg><h3>成就与排行榜</h3><p>解锁进度、全球稀有度和好友排名，一眼看清。</p></li>
+          <li class="gd-feat"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><h3>好友与在线状态</h3><p>谁在线、谁在玩什么，实时更新。</p></li>
+          <li class="gd-feat"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>激活码与链接直达</h3><p>粘贴激活码先预览再入库；点别人发来的 gnoth:// 链接，直接跳到对应页面。</p></li>
+        </ul>
       </div>
     </section>
 
     <section class="gd-section gd-section-tint" id="platforms">
-      <div class="container">
+      <div class="container gd-platforms">
         <header class="gd-head">
+          <p class="gd-label">下载</p>
           <h2>选择你的系统</h2>
-          <p>所有安装包都由 GitHub Actions 在对应系统上自动构建，发布在 GitHub Release。</p>
+          <p>安装包由 GitHub Actions 在各系统上自动构建，发布在 GitHub Release。</p>
         </header>
-        <div class="gd-platforms">
-          <article class="gd-plat" data-os="windows">
-            <div class="gd-plat-top"><svg class="icon" aria-hidden="true"><use href="#i-win"/></svg><h3>Windows</h3><span class="gd-tag">推荐</span></div>
-            <p class="gd-plat-req">Windows 10 / 11 · 64 位</p>
-            <div class="gd-plat-dl">
-              <a class="gd-btn gd-btn-primary gd-btn-sm" data-asset="windows-setup" href="#">安装程序 .exe</a>
-              <a class="gd-btn gd-btn-ghost gd-btn-sm" data-asset="windows-msi" href="#">.msi（企业部署）</a>
+        <div class="gd-dl" id="gd-dl">
+          <div class="gd-seg" role="tablist" aria-label="操作系统">
+            <span class="gd-seg-pill" id="gd-seg-pill" aria-hidden="true"></span>
+            <button type="button" role="tab" id="gd-tab-windows" data-os="windows" aria-controls="gd-panel-windows" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-win"/></svg>Windows</button>
+            <button type="button" role="tab" id="gd-tab-macos" data-os="macos" aria-controls="gd-panel-macos" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>macOS</button>
+            <button type="button" role="tab" id="gd-tab-linux" data-os="linux" aria-controls="gd-panel-linux" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-linux"/></svg>Linux</button>
+          </div>
+          <div class="gd-panels" id="gd-panels">
+            <div class="gd-panel" role="tabpanel" id="gd-panel-windows" aria-labelledby="gd-tab-windows" data-os="windows">
+              <p class="gd-req"><svg class="icon" aria-hidden="true"><use href="#i-win"/></svg>Windows 10 / 11 · 64 位</p>
+              <ul class="gd-files">
+                <li><div><strong>安装程序</strong><span>.exe · 推荐。系统没有 WebView2 时会自动装上</span></div><a class="gd-get" data-asset="windows-setup" href="#">下载<svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+                <li><div><strong>MSI 安装包</strong><span>.msi · 适合批量部署</span></div><a class="gd-get" data-asset="windows-msi" href="#">下载<svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+              </ul>
             </div>
-            <p class="gd-plat-note">系统没有 WebView2 时，安装程序会自动下载。</p>
-          </article>
-          <article class="gd-plat" data-os="macos">
-            <div class="gd-plat-top"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg><h3>macOS</h3><span class="gd-tag">推荐</span></div>
-            <p class="gd-plat-req">macOS 11 及以上 · Apple 芯片与 Intel 通用</p>
-            <div class="gd-plat-dl">
-              <a class="gd-btn gd-btn-primary gd-btn-sm" data-asset="macos-dmg" href="#">磁盘映像 .dmg</a>
+            <div class="gd-panel" role="tabpanel" id="gd-panel-macos" aria-labelledby="gd-tab-macos" data-os="macos">
+              <p class="gd-req"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>macOS 11 及以上 · Apple 芯片与 Intel 通用</p>
+              <ul class="gd-files">
+                <li><div><strong>磁盘映像</strong><span>.dmg · 打开后把 Gnoth 拖进「应用程序」</span></div><a class="gd-get" data-asset="macos-dmg" href="#">下载<svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+              </ul>
+              <p class="gd-note">预览版暂未公证。第一次打开被拦住时，到「系统设置 › 隐私与安全性」底部点「仍要打开」。</p>
             </div>
-            <p class="gd-plat-note">预览版暂未公证。第一次打开被拦住时，到「系统设置 › 隐私与安全性」底部点「仍要打开」。</p>
-          </article>
-          <article class="gd-plat" data-os="linux">
-            <div class="gd-plat-top"><svg class="icon" aria-hidden="true"><use href="#i-linux"/></svg><h3>Linux</h3><span class="gd-tag">推荐</span></div>
-            <p class="gd-plat-req">x86_64 · Ubuntu 22.04+ / Debian 12+ / 其他发行版</p>
-            <div class="gd-plat-dl">
-              <a class="gd-btn gd-btn-primary gd-btn-sm" data-asset="linux-deb" href="#">.deb 安装包</a>
-              <a class="gd-btn gd-btn-ghost gd-btn-sm" data-asset="linux-appimage" href="#">AppImage</a>
+            <div class="gd-panel" role="tabpanel" id="gd-panel-linux" aria-labelledby="gd-tab-linux" data-os="linux">
+              <p class="gd-req"><svg class="icon" aria-hidden="true"><use href="#i-linux"/></svg>x86_64 · Ubuntu 22.04+ / Debian 12+ / 其他发行版</p>
+              <ul class="gd-files">
+                <li><div><strong>deb 安装包</strong><span>Ubuntu、Debian 及衍生版，会自动装好依赖</span></div><a class="gd-get" data-asset="linux-deb" href="#">下载<svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+                <li><div><strong>AppImage</strong><span>其他发行版，加上可执行权限就能运行</span></div><a class="gd-get" data-asset="linux-appimage" href="#">下载<svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+              </ul>
+              <pre class="gd-code"><code>sudo apt install ./Gnoth-linux-amd64.deb</code></pre>
             </div>
-            <pre class="gd-code"><code>sudo apt install ./Gnoth-linux-amd64.deb</code></pre>
-          </article>
+          </div>
+          <p class="gd-all">更新日志和 SHA-256 校验值在 <a id="gd-release-link" href="https://github.com/JiTianYu391/goutoustdio-site/releases">GitHub Release 页面</a>。</p>
         </div>
-        <p class="gd-all">想看更新日志和 SHA-256 校验值？到 <a id="gd-release-link" href="https://github.com/JiTianYu391/goutoustdio-site/releases">GitHub Release 页面</a>查看全部文件。</p>
       </div>
     </section>
 
     <section class="gd-section" id="steps">
       <div class="container">
         <header class="gd-head">
-          <h2>三步开始</h2>
+          <p class="gd-label">开始</p>
+          <h2>三步就能玩</h2>
         </header>
-        <ol class="gd-steps">
-          <li><span>1</span><h3>下载并安装</h3><p id="gd-step-install">按上面的按钮下载，打开安装包按提示完成。</p></li>
-          <li><span>2</span><h3>登录账号</h3><p>客户端会打开浏览器，让你确认登录 GoutouStdio 账号。密码不经过客户端。</p></li>
-          <li><span>3</span><h3>开始游戏</h3><p>你在网页上买过或兑换过的游戏，会自动出现在游戏库里。</p></li>
+        <ol class="gd-steps" id="gd-steps">
+          <li><span class="gd-step-n">01</span><h3>下载并安装</h3><p id="gd-step-install">按上面的按钮下载，打开安装包按提示完成。</p></li>
+          <li><span class="gd-step-n">02</span><h3>登录账号</h3><p>客户端会打开浏览器，让你确认登录 GoutouStdio 账号。密码不经过客户端。</p></li>
+          <li><span class="gd-step-n">03</span><h3>开始游戏</h3><p>你买过或兑换过的游戏，会自动出现在游戏库里。</p></li>
         </ol>
       </div>
     </section>
 
     <section class="gd-section gd-section-tint" id="faq">
       <div class="container gd-faq">
-        <h2>常见问题</h2>
-        <div>
+        <header class="gd-head">
+          <p class="gd-label">问答</p>
+          <h2>常见问题</h2>
+        </header>
+        <div class="gd-faq-list">
+          <details><summary>还有网页版吗？</summary><p>网页版已经下线，商店、游戏库、激活码兑换和好友都搬进了客户端。账号和已经拥有的游戏都不变，登录客户端就能看到。</p></details>
+          <details><summary>别人发来的激活码链接怎么用？</summary><p>装好客户端后，打开链接点「在客户端中打开」，会直接跳到兑换页。也可以在客户端的「兑换」里粘贴激活码。</p></details>
           <details><summary>为什么安装包这么小？</summary><p>客户端用 Rust 和 Tauri 写成，直接用系统自带的网页引擎（Windows 的 WebView2、macOS 的 WebKit、Linux 的 WebKitGTK）显示界面，不像 Electron 那样把整个浏览器和 Node 打包进去。</p></details>
           <details><summary>登录安全吗？</summary><p>登录走标准的 OAuth 设备授权：客户端只拿到授权令牌，令牌保存在系统的钥匙串或凭据管理器里，不保存你的密码。</p></details>
-          <details><summary>和网页版有什么区别？</summary><p>账号、游戏库、激活码、成就和好友都是同一套数据。客户端多了下载、安装、启动游戏和游玩时长统计。</p></details>
           <details><summary>Linux 上 deb 和 AppImage 选哪个？</summary><p>Ubuntu、Debian 及其衍生版选 deb，能自动装好依赖并加到应用菜单。其他发行版用 AppImage，下载后加上可执行权限就能运行。</p></details>
-          <details><summary>Android 有客户端吗？</summary><p>暂时没有。手机上可以继续用网页版的 Gnoth 商店和游戏库。</p></details>
+          <details><summary>手机能用吗？</summary><p>暂时不能，客户端目前只有电脑版。</p></details>
         </div>
       </div>
     </section>
@@ -258,7 +246,7 @@
           <li><a href="/requirements.html">配置要求</a></li>
           <li><a href="/policy">政策</a></li>
           <li><a href="/docs">开放平台</a></li>
-          <li><a href="/gnoth">Gnoth 平台</a></li>
+          <li><a href="/gnoth/download">Gnoth 客户端</a></li>
           <li><a href="/exam">内部考试</a></li>
           <li><a href="/support">问题反馈</a></li>
         </ul>
@@ -287,6 +275,6 @@
   <!-- foot:end -->
   <script src="/js/auth.js"></script>
   <script src="/js/gs.js"></script>
-  <script src="/js/gnoth-download.js?v=1"></script>
+  <script src="/js/gnoth-download.js?v=2"></script>
 </body>
 </html>

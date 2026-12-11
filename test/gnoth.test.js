@@ -634,13 +634,36 @@ test("6. 好友、WebSocket /ws/gnoth 实时在线状态推送、愿望单、实
   assert.equal(ownerRev.status, 200);
   assert.equal(ownerRev.json.playtimeSeconds, 180);
 
-  // Web 门户与文档路由返回 200 且严格零内联 script
-  for (const route of ["/gnoth", "/gnoth/store", "/gnoth/redeem", "/gnoth/download", "/docs/gnoth"]) {
-    const r = await fetch(`${base}${route}`);
-    assert.equal(r.status, 200, route);
-    const html = await r.text();
+  // 网页版已下线：下载页与文档 200 且零内联 script；/gnoth 只给管理员，其他人跳到下载页
+  const noInline = (route, html) => {
     const inlineScripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>/gi)];
     assert.equal(inlineScripts.length, 0, `${route} 不应包含内联 script`);
+  };
+  for (const route of ["/gnoth/download", "/docs/gnoth"]) {
+    const r = await fetch(`${base}${route}`);
+    assert.equal(r.status, 200, route);
+    noInline(route, await r.text());
+  }
+  const go = (route, cookie) => fetch(`${base}${route}`, { redirect: "manual", headers: cookie ? { cookie } : {} });
+  for (const route of ["/gnoth", "/gnoth/store", "/gnoth/library", "/gnoth.html"]) {
+    for (const cookie of [null, playerCookie]) {
+      const r = await go(route, cookie);
+      assert.equal(r.status, 302, route);
+      assert.equal(r.headers.get("location"), "/gnoth/download", route);
+    }
+  }
+  // 旧的兑换分享链接把激活码带到下载页
+  const redeem = await go("/gnoth/redeem?code=abcd-efgh-jkmn-pqr2");
+  assert.equal(redeem.headers.get("location"), "/gnoth/download?code=ABCD-EFGH-JKMN-PQR2");
+  // 管理页：未登录去登录，玩家去下载页，管理员 200
+  const anonDev = await go("/gnoth/dev");
+  assert.equal(anonDev.status, 302);
+  assert.equal(anonDev.headers.get("location"), "/login?next=%2Fgnoth%2Fdev");
+  assert.equal((await go("/gnoth/admin", playerCookie)).headers.get("location"), "/gnoth/download");
+  for (const route of ["/gnoth", "/gnoth/dev", "/gnoth/admin", "/gnoth/connect"]) {
+    const r = await go(route, adminCookie);
+    assert.equal(r.status, 200, route);
+    noInline(route, await r.text());
   }
 });
 

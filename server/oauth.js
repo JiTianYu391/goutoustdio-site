@@ -90,7 +90,7 @@ export function ensureOfficialGnothClient() {
     db.prepare(`
       INSERT INTO oauth_clients (id, secret_hash, name, homepage, redirect_uris, scopes, created_at, owner_user_id)
       VALUES (?,?,?,?,?,?,?,?)
-    `).run(GNOTH_OFFICIAL_CLIENT_ID, null, "Gnoth 游戏平台", "/gnoth", JSON.stringify(redirects), allScopes, now(), null);
+    `).run(GNOTH_OFFICIAL_CLIENT_ID, null, "Gnoth 游戏平台", "/gnoth/download", JSON.stringify(redirects), allScopes, now(), null);
   } else if (exists.scopes !== allScopes) {
     db.prepare("UPDATE oauth_clients SET scopes=? WHERE id=?").run(allScopes, GNOTH_OFFICIAL_CLIENT_ID);
   }
@@ -571,7 +571,7 @@ r.post("/device", express.urlencoded({ extended: false, limit: "16kb" }), (req, 
     const body = `
       <h1>已授权设备登录</h1>
       <p>你已同意 <b>${esc(client?.name || row.client_id)}</b> 使用你的 GoutouStdio 账号登录，现在可以关闭此页面并回到应用。</p>
-      <p class="foot"><a href="/gnoth">前往 Gnoth 平台门户</a> · <a href="/account#apps">管理已授权应用</a></p>`;
+      <p class="foot"><a href="/gnoth/download">下载 Gnoth 客户端</a> · <a href="/account#apps">管理已授权应用</a></p>`;
     return res.status(200).type("html").send(pageShell("授权成功", body));
   }
   db.prepare("UPDATE oauth_device_codes SET status='denied' WHERE device_code_hash=? AND status='pending'")

@@ -51,7 +51,7 @@
         {
           title: "Gnoth",
           items: [
-            { label: "Gnoth 客户端", href: "/gnoth/download", desc: "Windows、macOS、Linux 桌面版", icon: "#i-play" },
+            { label: "Gnoth 客户端", href: "/gnoth/download", noActive: true, desc: "Windows、macOS、Linux 桌面版", icon: "#i-play" },
           ],
         },
       ],
@@ -65,7 +65,7 @@
     {
       id: "gnoth",
       label: "Gnoth",
-      href: "/gnoth",
+      href: "/gnoth/download",
       match: ["/gnoth"],
     },
     {
@@ -101,7 +101,7 @@
   // 开放平台文档页（/docs/*）顶部关联链接，同样统一从此处维护
   var DOCS_TOP_NAV = [
     { label: "文档", href: "/docs", current: true },
-    { label: "Gnoth 平台", href: "/gnoth" },
+    { label: "Gnoth 客户端", href: "/gnoth/download" },
     { label: "控制台", href: "https://pay.goutoustdio.top/merchant", rel: "noopener" },
     { label: "内部考试", href: "/exam" },
     { label: "问题反馈", href: "/support" },
@@ -118,6 +118,7 @@
 
   function isMatch(item, curPath) {
     if (item.external) return false;
+    if (item.noActive) return false; // 同一页面已由顶栏的 Gnoth 标签高亮，下拉里不再重复高亮
     var href = item.href || "";
     if (href.indexOf("#") !== -1) return false;
     var target = normalizePath(href);

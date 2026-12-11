@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>Gnoth · GoutouStdio 游戏平台</title>
-  <meta name="description" content="为 Gnoth 原生桌面/移动游戏平台提供 GoutouStdio 账号授权、商店目录、游戏库、分块更新分发、云存档、成就统计与好友在线状态后端服务。">
+  <title>Gnoth 管理台 · GoutouStdio</title>
+  <meta name="robots" content="noindex">
   <!-- head:start -->
   <link rel="stylesheet" href="/css/tokens.css?v=87f53e71">
   <link rel="stylesheet" href="/css/style.css?v=28bae9f1">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <!-- head:end -->
   <link rel="stylesheet" href="/css/auth.css">
-  <link rel="stylesheet" href="/css/gnoth.css?v=2">
+  <link rel="stylesheet" href="/css/gnoth.css?v=3">
 </head>
 <body>
   <!-- chrome:start -->
@@ -71,16 +71,12 @@
     </svg>
     <div class="container gnoth-layout">
       <aside class="gnoth-side" aria-label="Gnoth 导航">
-        <a class="gnoth-logo" href="/gnoth"><span class="gnoth-logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 58V30a24 24 0 0 1 48 0v28zM23 58V33a9 9 0 0 1 18 0v25z"/></svg></span><span>Gnoth</span></a>
+        <a class="gnoth-logo" href="/gnoth/dev"><span class="gnoth-logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 58V30a24 24 0 0 1 48 0v28zM23 58V33a9 9 0 0 1 18 0v25z"/></svg></span><span>Gnoth</span></a>
         <nav class="gnoth-nav" id="gnoth-nav" aria-label="Gnoth 功能">
           <span class="gnoth-nav-indicator" id="gnoth-nav-indicator" aria-hidden="true"></span>
-          <button type="button" class="gnoth-nav-item" data-tab="store" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-g-store"/></svg><span>商店</span></button>
-          <button type="button" class="gnoth-nav-item" data-tab="library" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-library"/></svg><span>游戏库</span></button>
-          <button type="button" class="gnoth-nav-item" data-tab="redeem" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-key"/></svg><span>兑换激活码</span></button>
-          <button type="button" class="gnoth-nav-item" data-tab="social" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-friends"/></svg><span>好友</span></button>
-          <div class="gnoth-nav-admin" id="gnoth-admin-nav" hidden>
-            <div class="gnoth-nav-label">管理</div>
-            <button type="button" class="gnoth-nav-item" data-tab="dev" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-dev"/></svg><span>发布台</span></button>
+          <div class="gnoth-nav-admin" id="gnoth-admin-nav">
+            <div class="gnoth-nav-label">游戏管理</div>
+            <button type="button" class="gnoth-nav-item" data-tab="dev" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-g-dev"/></svg><span>发布台</span></button>
             <button type="button" class="gnoth-nav-item" data-tab="admin" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-review"/></svg><span>审核与总览</span></button>
             <button type="button" class="gnoth-nav-item" data-tab="connect" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-g-plug"/></svg><span>对接信息</span></button>
           </div>
@@ -92,7 +88,7 @@
       </aside>
       <section class="gnoth-stage" aria-live="polite">
         <header class="gnoth-page-head">
-          <h1 id="gnoth-page-title">商店</h1>
+          <h1 id="gnoth-page-title">发布台</h1>
           <p id="gnoth-page-sub"></p>
         </header>
         <div class="gnoth-view" id="gnoth-root"></div>
@@ -131,7 +127,7 @@
           <li><a href="/requirements.html">配置要求</a></li>
           <li><a href="/policy">政策</a></li>
           <li><a href="/docs">开放平台</a></li>
-          <li><a href="/gnoth">Gnoth 平台</a></li>
+          <li><a href="/gnoth/download">Gnoth 客户端</a></li>
           <li><a href="/exam">内部考试</a></li>
           <li><a href="/support">问题反馈</a></li>
         </ul>
@@ -160,6 +156,6 @@
   <!-- foot:end -->
   <script src="/js/auth.js"></script>
   <script src="/js/gs.js"></script>
-  <script src="/js/gnoth.js?v=2"></script>
+  <script src="/js/gnoth.js?v=3"></script>
 </body>
 </html>
