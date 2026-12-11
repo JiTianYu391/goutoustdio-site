@@ -20,7 +20,7 @@
       fields: [
         { name: "reason", label: "封禁理由（支持多段）", type: "textarea", rows: 9, placeholder: "写清楚违反了哪条规则，以及为什么。" },
         { name: "final", label: "最终决定：不恢复、不再审核申诉", type: "checkbox" },
-        { name: "appealUrl", label: "申诉链接", type: "text", required: false, value: "/support", note: "留空默认 /support；最终决定时可不填。" },
+        { name: "appealUrl", label: "站外申诉渠道（可选）", type: "text", required: false, value: "", note: "一般留空：用户用被封禁的账号登录后，会在封禁页直接提交申诉。只有要用站外渠道时才填 http(s) 链接。" },
         { name: "sendEmail", label: "同时发送邮件通知", type: "checkbox", value: true },
       ],
     }).then(function (r) {
@@ -28,6 +28,18 @@
       return GS.api("POST", "/api/admin/users/" + u.id + "/ban", {
         banned: true, reason: r.reason, final: !!r.final, appealUrl: r.appealUrl, sendEmail: !!r.sendEmail,
       }).then(function (d) { GS.toast("已封禁" + (d.ref ? " · " + d.ref : "")); done(); });
+    }).catch(fail);
+  }
+
+  function unbanDialog(u, done) {
+    GS.dialog({
+      title: "解封 " + u.username, icon: "check", confirm: "解封",
+      text: "解封后该用户可以立即登录，还没处理完的申诉工单会标记为已解决。",
+      fields: [{ name: "sendEmail", label: "发送解封邮件（中英双语）", type: "checkbox", value: true }],
+    }).then(function (r) {
+      if (!r) return;
+      return GS.api("POST", "/api/admin/users/" + u.id + "/ban", { banned: false, sendEmail: !!r.sendEmail })
+        .then(function (d) { GS.toast(d.emailed ? "已解封，解封邮件已发出" : "已解封"); done(); });
     }).catch(fail);
   }
 
@@ -89,9 +101,7 @@
             u.emailVerified ? null : label("未验证", "attention"),
             u.twoFactor ? label("2FA", "success") : null);
           var act = u.role === "admin" ? el("span", { class: "muted small", text: "—" }) : u.banned
-            ? el("button", { class: "btn btn-sm", type: "button", text: "解封", onclick: function () {
-              GS.api("POST", "/api/admin/users/" + u.id + "/ban", { banned: false }).then(function () { GS.toast("已解封"); load(q); }).catch(fail);
-            } })
+            ? el("button", { class: "btn btn-sm", type: "button", text: "解封", onclick: function () { unbanDialog(u, function () { load(q); }); } })
             : el("button", { class: "btn btn-sm btn-danger", type: "button", onclick: function () { banDialog(u, function () { load(q); }); } }, icon("ban"), "封禁");
           tb.append(el("tr", null,
             el("td", null, el("div", { class: "user-cell" }, GS.avatar(u.username),

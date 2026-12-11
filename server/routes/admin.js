@@ -2,7 +2,7 @@
 import { Router } from "express";
 import { db } from "../db.js";
 import * as A from "../auth.js";
-import { sendNotice } from "../mail.js";
+import { sendNotice, sendUnbanMail } from "../mail.js";
 import { str, TOPICS, needAdmin, base, unsubLink } from "../util.js";
 
 const r = Router();
@@ -49,10 +49,26 @@ r.post("/users/:id/ban", (req, res) => {
 
   const banned = !!req.body.banned;
   if (!banned) {
+    if (!u.banned) return res.json({ ok: true, ref: "", emailed: false });
+    const now = Date.now();
+    // 封禁以来是否提交过申诉：决定邮件里写"收到您的申诉后"还是"经过进一步审查"
+    const appeals = db.prepare("SELECT id, status FROM tickets WHERE user_id=? AND category='appeal' AND created_at>=?").all(u.id, u.banned_at || 0);
     db.prepare(`UPDATE users SET banned=0, ban_reason='', ban_final=0, ban_appeal_url='', ban_ref='', banned_at=0, banned_by=NULL WHERE id=?`).run(u.id);
     db.prepare("INSERT INTO ban_events (user_id, action, reason, final, created_by, created_at) VALUES (?, 'unban', '', 0, ?, ?)")
-      .run(u.id, req.user.id, Date.now());
-    return res.json({ ok: true, ref: "" });
+      .run(u.id, req.user.id, now);
+    A.destroyAppealSessions(u.id);
+    // 还开着的申诉工单：留一条记录并标记为已解决，用户登录后能在工单里看到
+    for (const t of appeals.filter((t) => t.status === "open" || t.status === "in_progress")) {
+      db.prepare("INSERT INTO ticket_messages (ticket_id,user_id,body,staff,created_at) VALUES (?,?,?,?,?)")
+        .run(t.id, req.user.id, "经过审查，我们已恢复你的账户，现在可以正常登录了。\n\nWe have reviewed your appeal and reinstated your account. You can sign in again now.", 1, now);
+      db.prepare("UPDATE tickets SET status='resolved', updated_at=? WHERE id=?").run(now, t.id);
+    }
+    const emailed = !!req.body.sendEmail;
+    if (emailed) {
+      sendUnbanMail(u.email, { ref: u.ban_ref, bannedAt: u.banned_at, appealed: appeals.length > 0 })
+        .catch((err) => console.warn("[admin] 解封邮件发送失败：", err.message));
+    }
+    return res.json({ ok: true, ref: u.ban_ref || "", emailed, appealed: appeals.length > 0 });
   }
 
   const reason = str(req.body.reason).trim().slice(0, 4000);
@@ -71,12 +87,11 @@ r.post("/users/:id/ban", (req, res) => {
 
   if (req.body.sendEmail) {
     const site = process.env.SITE_URL || "";
-    const link = appealUrl
-      ? (/^https?:\/\//.test(appealUrl) ? appealUrl : site + appealUrl)
-      : site + "/support";
+    // 站内申诉都在封禁页完成：用被封禁的账号登录后，封禁页下方就是申诉表单
+    const link = /^https?:\/\//.test(appealUrl) ? appealUrl : site + "/login";
     const paragraphs = reason.split(/\r?\n\r?\n/).map((p) => p.trim()).filter(Boolean);
     sendNotice(u.email, final ? "关于您申诉的最终决定" : "您的账户已被封禁", paragraphs, {
-      link, linkText: final ? "查看详情" : "提交申诉",
+      link, linkText: final ? "查看详情" : "登录并提交申诉",
     }).catch((err) => console.warn("[admin] 封禁邮件发送失败：", err.message));
   }
   res.json({ ok: true, ref });

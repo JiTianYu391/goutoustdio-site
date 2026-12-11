@@ -19,6 +19,7 @@
     var paras = String(d.reason || "").trim().split(/\r?\n\r?\n/).filter(Boolean);
     if (!paras.length) paras = [d.final ? "经过仔细审核，我们决定不恢复您对 GoutouStdio Games 的访问权限。" : "您的账号已被暂停使用。"];
     var appeal = String(d.appealUrl || "").trim();
+    var external = /^https?:\/\//.test(appeal);
     document.body.classList.add("ban-page");
     shell.classList.add("is-ban");
     shell.replaceChildren(el("div", { class: "ban-notice" },
@@ -27,10 +28,61 @@
       el("h1", { class: "auth-title", text: d.final ? "我们已作出最终决定" : "您的账户已被封禁" }),
       el("div", { class: "ban-body" }, paras.map(function (p) { return el("p", { text: p }); })),
       d.ref ? el("p", { class: "ban-ref", text: "参考编号：" + d.ref }) : null,
-      !d.final && appeal ? el("p", { class: "ban-actions" }, el("a", { class: "btn", href: appeal, text: "提交申诉" })) : null,
+      !d.final && d.appeal ? appealPanel() : null,
+      // 管理员另外指定了站外申诉渠道；没有申诉会话时（旧版服务器）退回到链接
+      !d.final && (external || (!d.appeal && appeal)) ? el("p", { class: "ban-actions" }, el("a", { class: "btn" + (d.appeal ? " btn-ghost" : ""), href: appeal, text: d.appeal ? "其他申诉渠道" : "提交申诉" })) : null,
       el("p", { class: "ban-back" }, el("a", { href: "/", text: "返回首页" })),
       el("p", { class: "ban-credit", text: "字体：Anthropic Serif / Sans / Mono，© 2025–2026 Anthropic PBC。仅本地预览使用。" })
     ));
+  }
+
+  /* 申诉：被封禁的账号没有登录会话，靠登录时拿到的申诉会话直接在封禁页提交和跟进 */
+  function appealPanel() {
+    var box = el("section", { class: "ban-appeal", "aria-labelledby": "appeal-title" },
+      el("h2", { id: "appeal-title", text: "提交申诉" }), el("p", { class: "ban-note", text: "正在加载…" }));
+    function render(a) {
+      var latest = a.appeals[0];
+      var open = latest && (latest.status === "open" || latest.status === "in_progress");
+      var nodes = [el("h2", { id: "appeal-title", text: latest ? "你的申诉" : "提交申诉" })];
+      if (!latest) nodes.push(el("p", { class: "ban-note", text: "如果你认为这是误判，请在下面说明情况。我们审核后会发邮件到 " + a.user.email + "。" }));
+      if (latest) {
+        nodes.push(el("p", { class: "ban-appeal-status" }, el("span", { class: "ban-pill is-" + latest.status, text: latest.statusText }),
+          el("span", { text: " 于 " + new Date(latest.createdAt).toLocaleString("zh-CN", { hour12: false }) + " 提交" })));
+        nodes.push(el("ol", { class: "ban-thread" }, latest.messages.map(function (m) {
+          return el("li", { class: m.staff ? "is-staff" : "" },
+            el("div", { class: "ban-thread-head", text: (m.staff ? "GoutouStdio 团队" : "你") + " · " + new Date(m.createdAt).toLocaleString("zh-CN", { hour12: false }) }),
+            el("div", { class: "ban-thread-body", text: m.body }));
+        })));
+      }
+      if (!latest || open || a.canCreate) {
+        var reply = latest && open;
+        var ta = el("textarea", { name: "body", rows: reply ? "4" : "7", required: true, minlength: reply ? "1" : "10", maxlength: "8000",
+          placeholder: reply ? "补充说明…" : "说明你认为封禁有误的原因，以及任何能帮助我们核实的信息。请不要填写密码。", "aria-label": reply ? "补充说明" : "申诉说明" });
+        var msg = el("div", { class: "ban-appeal-msg", role: "status" });
+        var form = el("form", { class: "ban-appeal-form" }, ta, msg,
+          el("p", { class: "ban-actions" }, el("button", { class: "btn", type: "submit", text: reply ? "发送补充说明" : (latest ? "重新提交申诉" : "提交申诉") })));
+        form.addEventListener("submit", function (e) {
+          e.preventDefault();
+          if (!form.checkValidity()) { ta.focus(); msg.textContent = reply ? "请填写内容" : "申诉说明至少 10 个字"; return; }
+          var done = GS.busy(form.querySelector("[type=submit]"), "提交中…");
+          GS.api("POST", reply ? "/api/appeal/" + latest.id + "/messages" : "/api/appeal", { body: ta.value })
+            .then(load).catch(function (err) {
+              msg.textContent = err.message; done();
+              if (err.data && err.data.restart) setTimeout(function () { location.reload(); }, 1500);
+            });
+        });
+        nodes.push(form);
+      }
+      box.replaceChildren.apply(box, nodes);
+    }
+    function load() {
+      return GS.api("GET", "/api/appeal").then(render).catch(function (err) {
+        box.replaceChildren(el("h2", { id: "appeal-title", text: "提交申诉" }), el("p", { class: "ban-note", text: err.message }),
+          err.data && err.data.restart ? el("p", { class: "ban-actions" }, el("a", { class: "btn", href: location.pathname + location.search, text: "重新登录" })) : null);
+      });
+    }
+    load();
+    return box;
   }
 
   function submit(form, fn) {

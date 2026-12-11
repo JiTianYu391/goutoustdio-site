@@ -4,7 +4,7 @@ import { verify as totpVerify } from "otplib";
 import { db } from "../db.js";
 import * as A from "../auth.js";
 import { sendNotice } from "../mail.js";
-import { str, USER_RE, MAIL_RE, EXAM_NO_RE, HOUR, authLimit, need, base, getUser, pubUser, syncAdmin, sendVerify, mailLater } from "../util.js";
+import { str, USER_RE, MAIL_RE, EXAM_NO_RE, HOUR, authLimit, need, base, getUser, pubUser, syncAdmin, sendVerify, mailLater, banResponse } from "../util.js";
 
 const r = Router();
 const mfaCookie = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/api/login", maxAge: 5 * 60 * 1000 };
@@ -41,15 +41,12 @@ r.post("/login", authLimit, async (req, res) => {
   // 用户不存在时也做一次哈希，避免时序差异泄露账号是否存在
   const ok = u ? await A.verifyPassword(password, u.password_hash) : (await A.hashPassword(password), false);
   if (!ok) return res.status(401).json({ error: "账号或密码错误" });
-  if (u.banned) return res.status(403).json({
-    error: "账号已被封禁", banned: true,
-    reason: u.ban_reason || "", final: !!u.ban_final,
-    appealUrl: u.ban_appeal_url || "", ref: u.ban_ref || "",
-  });
+  // 开了两步验证的账号先过第二因素，再显示封禁信息和申诉入口
   if (u.totp_secret) {
     res.cookie(A.MFA_COOKIE, A.createMfaPending(u.id), mfaCookie);
     return res.json({ mfa: "totp" });
   }
+  if (u.banned) return banResponse(res, u);
   finishLogin(req, res, u.id);
 });
 
@@ -69,6 +66,8 @@ r.post("/login/2fa", authLimit, async (req, res) => {
   }
   if (!ok) { A.bumpMfaAttempt(p.id); return res.status(401).json({ error: "验证码错误" }); }
   A.clearMfaPending(p.id);
+  res.clearCookie(A.MFA_COOKIE, { path: "/api/login" });
+  if (u.banned) return banResponse(res, u);
   finishLogin(req, res, u.id);
 });
 

@@ -401,3 +401,26 @@ body.ban-page .ban-back a:hover { color: var(--ban-ink) !important; }
 .check { display: flex; align-items: flex-start; gap: .5rem; margin-top: 1rem; font-size: var(--pg-text-sm); color: var(--pg-fg-1); cursor: pointer; }
 .check input { margin-top: .2rem; }
 .check + .field { margin-top: 1rem; }
+
+/* 封禁页内的申诉 */
+.ban-appeal { margin: 0 0 2rem; padding: 1.5rem 0 0; border-top: 1px solid #e3e1d9; }
+.ban-appeal h2 { margin: 0 0 .75rem; color: var(--ban-ink); font-size: 1.25rem; font-weight: 600; letter-spacing: -.01em; }
+.ban-appeal textarea {
+  display: block; width: 100%; box-sizing: border-box; margin: 0 0 .75rem; padding: .75rem .85rem; resize: vertical;
+  color: var(--ban-ink); background: #fff; border: 1px solid #d6d3c8; border-radius: 6px; font: inherit; font-size: 1rem; line-height: 1.6;
+}
+.ban-appeal textarea:focus { outline: 2px solid #141413; outline-offset: 1px; border-color: #141413; }
+.ban-appeal .ban-actions { margin: 0; }
+.ban-appeal-msg { min-height: 1.2rem; margin: 0 0 .5rem; color: #b5442c; font-size: .9rem; }
+.ban-appeal-msg:empty { min-height: 0; margin: 0; }
+.ban-appeal-status { display: flex; align-items: center; gap: .25rem; margin: 0 0 1rem; color: var(--ban-muted); font-size: .9rem; }
+.ban-pill { display: inline-block; padding: .1rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 500; background: #ecebe4; color: #3d3d3a; }
+.ban-pill.is-open, .ban-pill.is-in_progress { background: #f6e6c9; color: #7a4f12; }
+.ban-pill.is-resolved { background: #dcebd8; color: #285a24; }
+.ban-thread { list-style: none; margin: 0 0 1.25rem; padding: 0; display: grid; gap: .75rem; }
+.ban-thread li { padding: .85rem 1rem; background: #fff; border: 1px solid #e3e1d9; border-radius: 8px; }
+.ban-thread li.is-staff { background: #f3f1ea; }
+.ban-thread-head { margin: 0 0 .35rem; color: var(--ban-muted); font-size: .8rem; }
+.ban-thread-body { color: var(--ban-ink); white-space: pre-wrap; line-height: 1.65; }
+.ban-actions .btn.btn-ghost { color: var(--ban-ink); background: transparent; border-color: #d6d3c8; }
+.ban-actions .btn.btn-ghost:hover { color: var(--ban-ink); background: #f0eee6; border-color: #c4c1b5; }

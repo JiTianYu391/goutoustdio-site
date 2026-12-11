@@ -27,6 +27,21 @@ export const needVerified = (req, res, next) => (req.user.email_verified ? next(
 export const needSudo = (req, res, next) =>
   req.user.sudo_until > Date.now() ? next() : res.status(403).json({ error: "请先确认密码", sudo: true });
 
+/** 被封禁用户通过身份验证后：返回封禁信息；不是最终决定时同时发一个只能用于申诉的短期会话 */
+export function banResponse(res, u) {
+  const canAppeal = !u.ban_final;
+  if (canAppeal) {
+    res.cookie(A.APPEAL_COOKIE, A.createAppealSession(u.id), {
+      httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/api/appeal", maxAge: A.APPEAL_MS,
+    });
+  }
+  return res.status(403).json({
+    error: "账号已被封禁", banned: true,
+    reason: u.ban_reason || "", final: !!u.ban_final,
+    appealUrl: u.ban_appeal_url || "", ref: u.ban_ref || "", appeal: canAppeal,
+  });
+}
+
 export const getUser = (id) => db.prepare("SELECT * FROM users WHERE id=?").get(id);
 export const pubUser = (u) => ({
   id: u.id, username: u.username, email: u.email, role: u.role, displayName: u.display_name || "", bio: u.bio || "",

@@ -5,7 +5,7 @@ import { sendNotice } from "../mail.js";
 import { str, postLimit, need, needVerified, base, mailLater } from "../util.js";
 
 const r = Router();
-export const CATEGORIES = { bug: "Bug", feature: "功能建议", question: "使用问题", other: "其他" };
+export const CATEGORIES = { bug: "Bug", feature: "功能建议", question: "使用问题", other: "其他", appeal: "封禁申诉" };
 export const STATUSES = { open: "待处理", in_progress: "处理中", resolved: "已解决", closed: "已关闭" };
 
 const row = (t) => ({ id: t.id, title: t.title, category: t.category, status: t.status, createdAt: t.created_at, updatedAt: t.updated_at,
@@ -29,6 +29,7 @@ r.post("/tickets", need, needVerified, postLimit, (req, res) => {
   if (title.length < 4 || title.length > 120) return res.status(400).json({ error: "标题需为 4–120 字" });
   if (body.length < 10 || body.length > 8000) return res.status(400).json({ error: "描述需为 10–8000 字" });
   if (!CATEGORIES[category]) return res.status(400).json({ error: "请选择分类" });
+  if (category === "appeal") return res.status(400).json({ error: "封禁申诉请在被封禁的账号登录后，从封禁页面提交" });
   const now = Date.now();
   const id = Number(db.prepare("INSERT INTO tickets (user_id,title,category,status,created_at,updated_at) VALUES (?,?,?,?,?,?)")
     .run(req.user.id, title, category, "open", now, now).lastInsertRowid);
@@ -39,13 +40,16 @@ r.post("/tickets", need, needVerified, postLimit, (req, res) => {
 });
 
 r.get("/tickets/:id", need, (req, res) => {
-  const t = db.prepare("SELECT t.*, u.username, u.display_name FROM tickets t JOIN users u ON u.id=t.user_id WHERE t.id=?").get(Number(req.params.id));
+  const t = db.prepare(`SELECT t.*, u.username, u.display_name, u.banned AS author_banned, u.ban_final AS author_ban_final, u.ban_ref AS author_ban_ref
+    FROM tickets t JOIN users u ON u.id=t.user_id WHERE t.id=?`).get(Number(req.params.id));
   if (!canSee(req, t)) return res.status(404).json({ error: "工单不存在" });
   const msgs = db.prepare(`SELECT m.id, m.body, m.staff, m.created_at, u.username, u.display_name FROM ticket_messages m
     JOIN users u ON u.id=m.user_id WHERE m.ticket_id=? ORDER BY m.id`).all(t.id);
   res.json({ ticket: row(t), messages: msgs.map((m) => ({ id: m.id, body: m.body, staff: !!m.staff, createdAt: m.created_at,
     author: { username: m.username, name: m.display_name || m.username } })), categories: CATEGORIES, statuses: STATUSES,
-    viewer: { admin: req.user.role === "admin", owner: t.user_id === req.user.id } });
+    viewer: { admin: req.user.role === "admin", owner: t.user_id === req.user.id },
+    // 管理员处理封禁申诉时可以直接在工单里解封
+    ban: req.user.role === "admin" ? { userId: t.user_id, banned: !!t.author_banned, final: !!t.author_ban_final, ref: t.author_ban_ref || "" } : undefined });
 });
 
 r.post("/tickets/:id/messages", need, postLimit, (req, res) => {

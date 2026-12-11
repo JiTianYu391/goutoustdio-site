@@ -93,6 +93,11 @@ db.exec(`
     attempts INTEGER NOT NULL DEFAULT 0,
     expires_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS appeal_sessions (
+    id TEXT PRIMARY KEY,                -- sha256(token)；被封禁用户只能用它提交 / 查看申诉
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS subscriptions (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     topic TEXT NOT NULL,

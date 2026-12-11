@@ -138,6 +138,21 @@
           GS.api("PATCH", "/api/tickets/" + id, { status: sel.value }).then(function () { GS.toast("状态已更新"); detail(); }).catch(fail);
         });
         side.append(el("div", null, el("h3", { text: "管理员操作" }), sel));
+        // 封禁申诉：提交者仍在封禁中时，可以直接在这里解封
+        if (d.ban && d.ban.banned) {
+          side.append(el("div", null, el("h3", { text: "账号状态" }),
+            el("p", { class: "small muted", style: "margin:0 0 .5rem", text: "已封禁" + (d.ban.final ? " · 最终决定" : "") + (d.ban.ref ? " · " + d.ban.ref : "") }),
+            el("button", { class: "btn btn-sm btn-block", type: "button", onclick: function () {
+              GS.dialog({ title: "解封 " + t.author.username, icon: "check", confirm: "解封",
+                text: "解封后用户可以立即登录，这个申诉会标记为已解决。",
+                fields: [{ name: "sendEmail", label: "发送解封邮件（中英双语）", type: "checkbox", value: true }] })
+                .then(function (r) {
+                  if (!r) return;
+                  return GS.api("POST", "/api/admin/users/" + d.ban.userId + "/ban", { banned: false, sendEmail: !!r.sendEmail })
+                    .then(function (x) { GS.toast(x.emailed ? "已解封，解封邮件已发出" : "已解封"); detail(); });
+                }).catch(function (e) { if (!e.cancelled) GS.toast(e.message); });
+            } }, icon("check"), "解封账号")));
+        }
       } else if (!closed) {
         side.append(el("div", null, el("button", { class: "btn btn-sm btn-block", type: "button", onclick: function () {
           GS.dialog({ title: "关闭工单", confirm: "关闭", text: "关闭后不能再回复。问题已解决或不再需要帮助时可以关闭。" })

@@ -12,6 +12,7 @@ import mfaRoutes from "./routes/mfa.js";
 import accountRoutes from "./routes/account.js";
 import commentRoutes from "./routes/comments.js";
 import ticketRoutes from "./routes/tickets.js";
+import appealRoutes from "./routes/appeal.js";
 import adminRoutes from "./routes/admin.js";
 import examRoutes from "./routes/exam.js";
 import gameRoutes from "./routes/game.js";
@@ -93,7 +94,7 @@ app.use("/api", (req, res, next) => {
 db.prepare("SELECT id FROM users").all().forEach((r) => syncAdmin(r.id)); // 启动时按 ADMIN_EMAIL 全量同步
 ensureOfficialGnothClient();
 
-app.use("/api", authRoutes, mfaRoutes, accountRoutes, commentRoutes, ticketRoutes);
+app.use("/api", authRoutes, mfaRoutes, accountRoutes, commentRoutes, ticketRoutes, appealRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/exam", examRoutes);
 app.use("/api/game", gameRoutes);
