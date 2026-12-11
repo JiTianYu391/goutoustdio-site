@@ -116,10 +116,10 @@ export function renderBanMail({ lang, kind = "", reason = "", reasonEn = "", fin
   const signIn = (t) => (appealLink ? { t, href: appealLink } : t);
   const here = (t) => (appealsUrl ? { t, href: appealsUrl } : t);
   let paras = geo
-    ? (en ? [["We've found signs that your account may be in violation of our ", "Supported Countries and Regions Policy", ", so we have disabled your access to GoutouStdio."],
-        ["To appeal this decision, ", signIn("sign in to GoutouStdio"), " with this account and you'll be taken to the appeal form. You can read how appeals work ", here("here"), "."]]
-      : [["我们发现您的账户可能违反了我们的", "支持的国家和地区政策", "，因此已停用您对 GoutouStdio 的访问权限。"],
-        ["如需申诉，请用此账户", signIn("登录 GoutouStdio"), "，页面会带您进入申诉表单。申诉流程的说明见", here("这里"), "。"]])
+    ? (en ? [["An internal investigation of suspicious signals associated with your account indicates you may be in violation of our ", "Supported Countries and Regions Policy", ". As a result, we have revoked your access to GoutouStdio."],
+        ["To appeal our decision, ", signIn("log in to GoutouStdio"), " with this account and you'll be taken to the appeals page. You can learn more about the process ", here("here"), "."]]
+      : [["我们对与您账户相关的可疑信号进行了内部调查，结果显示您可能违反了我们的", "支持的国家和地区政策", "。因此，我们已撤销您对 GoutouStdio 的访问权限。"],
+        ["如需对我们的决定提出申诉，请用此账户", signIn("登录 GoutouStdio"), "，系统会将您带到申诉页面。您可以在", here("这里"), "进一步了解申诉流程。"]])
     : splitParas(en ? reasonEn : reason);
   if (!paras.length) {
     paras = en
