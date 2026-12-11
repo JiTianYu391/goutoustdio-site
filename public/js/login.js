@@ -37,7 +37,7 @@
     shell.replaceChildren(page);
 
     function frame(nodes) {
-      page.replaceChildren.apply(page, [el("a", { class: "ban-brand", href: "/", text: "GoutouStdio" })].concat(nodes, [
+      page.replaceChildren.apply(page, [el("a", { class: "ban-brand", href: "/", text: "GoutouStdio" })].concat(nodes.filter(Boolean), [
         el("p", { class: "ban-credit", text: "字体：Anthropic Serif / Sans / Mono，© 2025–2026 Anthropic PBC。仅本地预览使用。" })]));
       window.scrollTo(0, 0);
     }

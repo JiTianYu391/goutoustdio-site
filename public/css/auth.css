@@ -385,7 +385,7 @@ body.ban-page .auth-wrap::after { display: none; }
 }
 .ban-body { display: grid; gap: 1rem; margin: 0 0 1.75rem; color: var(--ban-body); font-size: 1.0625rem; line-height: 1.75; }
 .ban-policy { margin: -0.75rem 0 1.75rem; font-size: .9375rem; }
-.ban-policy a { color: var(--ban-ink); text-decoration: underline; text-underline-offset: 3px; }
+.ban-notice .ban-policy a { color: var(--ban-ink); text-decoration: underline; text-underline-offset: 3px; }
 .ban-body p { margin: 0; white-space: pre-wrap; }
 .ban-note { margin: 0 0 1.25rem; color: var(--ban-muted); font-size: .95rem; line-height: 1.65; }
 .ban-ref { margin: 2rem 0 1.75rem; color: #8a8a85; font-family: "Anthropic Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
@@ -425,7 +425,9 @@ body.ban-page .ban-back a:hover { color: var(--ban-ink) !important; }
 .ban-form textarea:focus { outline: 2px solid #141413; outline-offset: 1px; border-color: #141413; }
 .ban-checks { display: grid; gap: .45rem; }
 .ban-check { display: flex; align-items: flex-start; gap: .6rem; color: var(--ban-body); font-size: .98rem; line-height: 1.5; cursor: pointer; }
-.ban-check input { width: 1rem; height: 1rem; margin: .2rem 0 0; accent-color: #141413; flex: none; }
+.ban-check input { appearance: none; -webkit-appearance: none; width: 1.05rem; height: 1.05rem; margin: .2rem 0 0; flex: none; border: 1.5px solid #8a8a85; border-radius: 4px; background: #fff center / .75rem no-repeat; cursor: pointer; }
+.ban-check input:checked { border-color: #141413; background-color: #141413; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-5' fill='none' stroke='%23faf9f5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.ban-check input:focus-visible { outline: 2px solid #141413; outline-offset: 2px; }
 .ban-hint { margin: 0 0 1rem; color: var(--ban-muted); font-size: .88rem; line-height: 1.6; }
 .ban-appeal-msg { margin: 0 0 .75rem; color: #b5442c; font-size: .9rem; }
 .ban-appeal-msg:empty { margin: 0; }
