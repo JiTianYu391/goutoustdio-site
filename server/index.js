@@ -164,7 +164,19 @@ app.get(["/admin", "/admin.html"], (req, res) => {
 });
 app.get("/gnoth/download", page("gnoth-download.html"));
 app.get(["/game", "/game/"], page("game/index.html"));
-app.get(["/gnoth", "/gnoth/:tab"], page("gnoth.html"));
+// Gnoth 网页版已下线：玩家一律用桌面客户端。/gnoth 只留给管理员管理游戏（发布台、审核、对接信息），
+// 其他人跳到客户端下载页；旧的兑换链接 /gnoth/redeem?code=… 会把激活码带过去，下载页提示用客户端打开。
+const GNOTH_ADMIN_TABS = new Set(["dev", "admin", "connect"]);
+app.get(["/gnoth", "/gnoth.html", "/gnoth/:tab"], (req, res, next) => {
+  const tab = req.params.tab;
+  if (tab && !/^[a-z]+$/.test(tab)) return next();
+  res.set("Cache-Control", "no-store");
+  if (req.user?.role === "admin") return res.sendFile(path.join(pub, "gnoth.html"));
+  if (!req.user && GNOTH_ADMIN_TABS.has(tab)) return res.redirect(302, `/login?next=${encodeURIComponent(`/gnoth/${tab}`)}`);
+  const code = typeof req.query.code === "string" ? req.query.code.trim().toUpperCase() : "";
+  const keep = tab === "redeem" && /^[A-Z0-9-]{4,40}$/.test(code) ? `?code=${encodeURIComponent(code)}` : "";
+  res.redirect(302, `/gnoth/download${keep}`);
+});
 app.get(["/exam", "/exam/:tab"], page("exam.html"));
 app.get(["/support", "/support/:id"], page("support.html"));
 app.get("/u/:username", page("user.html"));

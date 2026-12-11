@@ -63,7 +63,7 @@ async function createSpacePayCheckout(order, app, user, baseUrl) {
       currency: order.currency === "CNY" ? "USD" : order.currency,
       reference: order.order_no,
       description: `Gnoth 游戏：${app.title}`,
-      success_url: `${baseUrl}/gnoth#library`,
+      success_url: `${baseUrl}/gnoth/download?paid=1`,
       metadata: { gs_user_id: String(user.id), gs_username: user.username, gnoth_app_id: String(app.id) },
     }),
   });
