@@ -6,7 +6,8 @@ import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { db } from "./db.js";
 import * as A from "./auth.js";
-import { syncAdmin, base } from "./util.js";
+import { syncAdmin, base, noteLang, geoAutoBan } from "./util.js";
+import { startGeo } from "./geo.js";
 import authRoutes from "./routes/auth.js";
 import mfaRoutes from "./routes/mfa.js";
 import accountRoutes from "./routes/account.js";
@@ -44,7 +45,15 @@ app.use(helmet({
 }));
 app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); res.set("Vary", "Cookie"); next(); });
 app.use(cookieParser());
-app.use((req, _res, next) => { req.user = A.sessionUser(req.cookies[A.COOKIE]); next(); });
+app.use((req, _res, next) => {
+  req.user = A.sessionUser(req.cookies[A.COOKIE]);
+  if (req.user) {
+    noteLang(req, req.user);
+    // 已登录用户从中国大陆访问：自动封禁（管理员除外），本次请求按未登录处理，重新登录时会看到封禁页和申诉入口
+    if (geoAutoBan(req, req.user).banned) req.user = null;
+  }
+  next();
+});
 const jsonSmall = express.json({ limit: "64kb" });
 const jsonMedium = express.json({ limit: "512kb" });
 const jsonUpload = express.json({ limit: "35mb" });
@@ -157,6 +166,7 @@ app.get(["/gnoth", "/gnoth/:tab"], page("gnoth.html"));
 app.get(["/exam", "/exam/:tab"], page("exam.html"));
 app.get(["/support", "/support/:id"], page("support.html"));
 app.get("/u/:username", page("user.html"));
+app.get(["/policy", "/policy.html"], page("policy.html"));
 // ---------- SpaceOS 包仓库：持久盘上的静态文件 ----------
 // /data 是 FadeHost 的持久盘，redeploy 不会清空；包文件不提交进 Git。
 app.use("/spaceos/repo", express.static(repoDir, {
@@ -220,6 +230,7 @@ export { app };
 
 // 只有直接 `node server/index.js` 时才监听；测试里 import 本文件拿到 app 自己起端口
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startGeo(); // 下载 / 更新 IP 国家库（地区封禁用）
   const server = app.listen(PORT, "0.0.0.0", () => console.log(`listening on :${PORT}`));
   attachGameServer(server);
   attachGnothPresence(server);

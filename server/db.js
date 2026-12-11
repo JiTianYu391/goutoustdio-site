@@ -61,6 +61,10 @@ add("sessions", "ip", "TEXT NOT NULL DEFAULT ''");
 // ---- v3：两步验证 / Passkey / 订阅 / 评论回复与点赞 / 工单 / 封禁 ----
 add("users", "banned", "INTEGER NOT NULL DEFAULT 0");
 add("users", "ban_reason", "TEXT NOT NULL DEFAULT ''");
+add("users", "ban_reason_en", "TEXT NOT NULL DEFAULT ''");
+add("users", "lang", "TEXT NOT NULL DEFAULT ''");          // 浏览器语言：zh / en，决定通知邮件用哪种语言
+add("users", "ban_kind", "TEXT NOT NULL DEFAULT ''");      // "" 人工封禁 / "geo" 地区自动封禁
+add("users", "geo_exempt", "INTEGER NOT NULL DEFAULT 0");  // 地区自动封禁被管理员解封后不再自动封禁
 add("users", "ban_final", "INTEGER NOT NULL DEFAULT 0");
 add("users", "ban_appeal_url", "TEXT NOT NULL DEFAULT ''");
 add("users", "ban_ref", "TEXT NOT NULL DEFAULT ''");

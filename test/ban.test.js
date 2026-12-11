@@ -100,7 +100,7 @@ test("不能封禁管理员", async () => {
 });
 
 // ---- 申诉：被封禁用户没有登录会话，靠申诉会话提交工单；解封时发中英双语邮件 ----
-const { renderUnbanMail } = await import("../server/mail.js");
+const { renderUnbanMail, renderBanMail } = await import("../server/mail.js");
 const { generate: totpGenerate, generateSecret } = await import("otplib");
 
 async function call(method, p, body, cookie) {
@@ -119,7 +119,7 @@ test("普通工单不能选“封禁申诉”分类", async () => {
 });
 
 let appealCookie, appealId;
-test("非最终封禁：登录拿到申诉会话，可以提交并补充申诉", async () => {
+test("非最终封禁：登录拿到申诉会话，可以提交一次申诉", async () => {
   const ban = await api("POST", `/api/admin/users/${user.id}/ban`, { banned: true, reason: "违反使用政策。", final: false }, adminCookie);
   assert.equal(ban.status, 200);
 
@@ -143,19 +143,27 @@ test("非最终封禁：登录拿到申诉会话，可以提交并补充申诉",
   const short = await call("POST", "/api/appeal", { body: "太短" }, appealCookie);
   assert.equal(short.status, 400);
 
-  const created = await call("POST", "/api/appeal", { body: "我没有违反使用政策，请重新审核我的账户。" }, appealCookie);
+  const created = await call("POST", "/api/appeal", {
+    reason: "我没有违反使用政策，请重新审核我的账户。", usage: "玩 Gnoth 上的游戏",
+    factors: ["travel", "vpn", "travel", "bogus"],
+  }, appealCookie);
   assert.equal(created.status, 201);
   appealId = created.json.id;
+  const first = db.prepare("SELECT body FROM ticket_messages WHERE ticket_id=? ORDER BY id").get(appealId).body;
+  assert.match(first, /【申诉理由】\n我没有违反使用政策/);
+  assert.match(first, /【平时用途】\n玩 Gnoth 上的游戏/);
+  assert.match(first, /· 最近出差或在国外使用\n· 使用了 VPN、代理或加速器$/);
+  assert.doesNotMatch(first, /bogus/);
 
   const dup = await call("POST", "/api/appeal", { body: "再提交一次申诉看看会怎么样。" }, appealCookie);
   assert.equal(dup.status, 409);
 
-  const more = await call("POST", `/api/appeal/${appealId}/messages`, { body: "补充：那天我在出差。" }, appealCookie);
-  assert.equal(more.status, 201);
+  // 申诉是表单式的，没有对话式的补充回复
+  assert.equal((await call("POST", `/api/appeal/${appealId}/messages`, { body: "补充：那天我在出差。" }, appealCookie)).status, 404);
 
   const after = await call("GET", "/api/appeal", undefined, appealCookie);
   assert.equal(after.json.canCreate, false);
-  assert.equal(after.json.appeals[0].messages.length, 2);
+  assert.equal(after.json.appeals[0].messages.length, 1);
   assert.equal(after.json.appeals[0].status, "open");
 
   // 管理员在工单里能看到这是封禁申诉，以及提交者的封禁状态
@@ -166,11 +174,10 @@ test("非最终封禁：登录拿到申诉会话，可以提交并补充申诉",
   assert.equal(t.json.ban.userId, user.id);
 });
 
-test("申诉会话只能操作自己的申诉，且没有会话时 401", async () => {
+test("没有申诉会话时 401", async () => {
   assert.equal((await call("GET", "/api/appeal")).status, 401);
   assert.equal((await call("GET", "/api/appeal", undefined, "gs_appeal=forged")).status, 401);
-  const other = await call("POST", "/api/appeal/999999/messages", { body: "hi" }, appealCookie);
-  assert.equal(other.status, 404);
+  assert.equal((await call("POST", "/api/appeal", { reason: "没有申诉会话时提交" })).status, 401);
 });
 
 test("解封：申诉标记为已解决、申诉会话失效、可以正常登录", async () => {
@@ -184,7 +191,7 @@ test("解封：申诉标记为已解决、申诉会话失效、可以正常登�
   assert.equal(t.status, "resolved");
   const last = db.prepare("SELECT staff, body FROM ticket_messages WHERE ticket_id=? ORDER BY id DESC").get(appealId);
   assert.equal(last.staff, 1);
-  assert.match(last.body, /reinstated/);
+  assert.match(last.body, /已恢复你的账户/);
 
   assert.equal((await call("GET", "/api/appeal", undefined, appealCookie)).status, 401);
   const login = await call("POST", "/api/login", { identifier: "baduser", password: "password123" });
@@ -222,24 +229,190 @@ test("开了两步验证的封禁账号：先过验证码，再看到封禁页�
   await api("POST", `/api/admin/users/${user.id}/ban`, { banned: false }, adminCookie);
 });
 
-test("解封邮件：中英双语，照截图写法", () => {
+test("解封邮件：按语言只发一种，照截图写法", () => {
   const now = Date.UTC(2026, 11, 11);
-  const recent = renderUnbanMail({ ref: "GS-ABC-1", bannedAt: now - 2 * 86400000, appealed: true, now, policyUrl: "" });
-  assert.match(recent.subject, /您的账户已恢复/);
-  assert.match(recent.subject, /Your account has been reinstated/);
-  assert.match(recent.text, /您好，/);
-  assert.match(recent.text, /本周早些时候，您的账户因违反我们的使用政策而被停用。收到您的申诉后/);
-  assert.match(recent.text, /Earlier this week, your account was disabled for being in violation of our Usage Policy\. Upon receiving your appeal, we investigated this decision and reinstated your account\. We apologize for any inconvenience\./);
-  assert.match(recent.text, /GoutouStdio Safeguards Team/);
-  assert.match(recent.text, /参考编号：GS-ABC-1/);
-  assert.match(recent.text, /Reference: GS-ABC-1/);
-  assert.doesNotMatch(recent.html, /<a /);
+  const zh = renderUnbanMail({ lang: "zh", ref: "GS-ABC-1", bannedAt: now - 2 * 86400000, appealed: true, now, policyUrl: "" });
+  assert.equal(zh.subject, "您的账户已恢复");
+  assert.match(zh.text, /^您好，\n\n本周早些时候，您的账户因违反我们的使用政策而被停用。收到您的申诉后/);
+  assert.match(zh.text, /GoutouStdio 安全团队\n\n参考编号：GS-ABC-1$/);
+  assert.doesNotMatch(zh.text + zh.html, /Hello|Reference|Safeguards Team/);
+  assert.match(zh.html, /<img src="cid:gs-logo@goutoustdio"/);
+  assert.doesNotMatch(zh.html, /<a /);
 
-  const old = renderUnbanMail({ ref: "", bannedAt: Date.UTC(2026, 10, 3, 4), appealed: false, now, policyUrl: "https://example.com/policy?a=1&b=2" });
-  assert.match(old.text, /2026年11月3日，您的账户/);
+  const en = renderUnbanMail({ lang: "en", ref: "GS-ABC-1", bannedAt: now - 2 * 86400000, appealed: true, now, policyUrl: "" });
+  assert.equal(en.subject, "Your account has been reinstated");
+  assert.match(en.text, /^Hello,\n\nEarlier this week, your account was disabled for being in violation of our Usage Policy\. Upon receiving your appeal, we investigated this decision and reinstated your account\. We apologize for any inconvenience\./);
+  assert.match(en.text, /GoutouStdio Safeguards Team\n\nReference: GS-ABC-1$/);
+  assert.doesNotMatch(en.text + en.html, /您好|参考编号/);
+
+  const old = renderUnbanMail({ lang: "en", ref: "", bannedAt: Date.UTC(2026, 10, 3, 4), appealed: false, now, policyUrl: "https://example.com/policy?a=1&b=2" });
   assert.match(old.text, /On November 3, 2026, your account/);
-  assert.match(old.text, /经过进一步审查/);
   assert.match(old.text, /Upon further review/);
   assert.doesNotMatch(old.text, /Reference/);
   assert.match(old.html, /href="https:\/\/example\.com\/policy\?a=1&amp;b=2"/);
+  assert.match(renderUnbanMail({ lang: "zh", bannedAt: Date.UTC(2026, 10, 3, 4), now }).text, /2026年11月3日，您的账户/);
+
+  // 没记录语言时默认中文
+  assert.equal(renderUnbanMail({ lang: "" }).subject, "您的账户已恢复");
+  // 地区封禁的解封邮件写《支持的国家和地区政策》
+  assert.match(renderUnbanMail({ lang: "zh", kind: "geo", now, bannedAt: now }).text, /违反我们的支持的国家和地区政策而被停用/);
+});
+
+test("封禁邮件：按语言只发一种，非最终决定带申诉按钮，最终决定不带", () => {
+  const m = renderBanMail({ lang: "zh", reason: "第一段。\n\n第二段。", reasonEn: "", final: false, ref: "GS-X-1", appealLink: "http://127.0.0.1/login", policyUrl: "" });
+  assert.equal(m.subject, "您的账户已被封禁");
+  assert.match(m.text, /^您好，\n\n第一段。\n\n第二段。\n\n登录并提交申诉：http:\/\/127\.0\.0\.1\/login/);
+  assert.match(m.text, /参考编号：GS-X-1$/);
+  assert.doesNotMatch(m.text, /Hello/);
+  assert.equal((m.html.match(/href="http:\/\/127\.0\.0\.1\/login"/g) || []).length, 1);
+
+  // 英文用户：没填英文理由时用通用英文说明，不会把中文理由发过去
+  const e = renderBanMail({ lang: "en", reason: "第一段。", reasonEn: "", final: false, ref: "GS-X-1", appealLink: "http://127.0.0.1/login", policyUrl: "" });
+  assert.equal(e.subject, "Your account has been suspended");
+  assert.match(e.text, /^Hello,\n\nYour account has been disabled for being in violation of our Usage Policy\./);
+  assert.match(e.text, /Sign in to appeal: http:\/\/127\.0\.0\.1\/login/);
+  assert.doesNotMatch(e.text, /第一段/);
+  assert.match(renderBanMail({ lang: "en", reason: "中文", reasonEn: "Custom English." }).text, /Custom English\./);
+
+  const f = renderBanMail({ lang: "en", reason: "最终决定。", reasonEn: "This decision is final.", final: true, ref: "GS-X-1", appealLink: "http://127.0.0.1/login" });
+  assert.equal(f.subject, "Final decision on your appeal");
+  assert.match(f.text, /This decision is final\./);
+  assert.doesNotMatch(f.html, /<a /);
+});
+
+test("地区封禁邮件：只写违反《支持的国家和地区政策》，链接到政策页，不写具体原因", () => {
+  for (const lang of ["zh", "en"]) {
+    const m = renderBanMail({ lang, kind: "geo", ref: "GS-G-1", appealLink: "http://127.0.0.1/login", policyUrl: "http://127.0.0.1/policy#regions" });
+    assert.match(m.text, lang === "zh" ? /违反我们的支持的国家和地区政策已被停用/ : /Supported Countries and Regions Policy/);
+    assert.match(m.html, /href="http:\/\/127\.0\.0\.1\/policy#regions"/);
+    assert.doesNotMatch(m.text, /中国|China|IP/);
+  }
+});
+
+test("封禁时保存英文理由，解封时清空", async () => {
+  const r = await api("POST", `/api/admin/users/${user.id}/ban`, { banned: true, reason: "中文理由", reasonEn: "English reason", sendEmail: true }, adminCookie);
+  assert.equal(r.status, 200);
+  assert.equal(db.prepare("SELECT ban_reason_en FROM users WHERE id=?").get(user.id).ban_reason_en, "English reason");
+  await api("POST", `/api/admin/users/${user.id}/ban`, { banned: false }, adminCookie);
+  assert.equal(db.prepare("SELECT ban_reason_en FROM users WHERE id=?").get(user.id).ban_reason_en, "");
+});
+
+// ---- 浏览器语言 + 地区自动封禁 ----
+const geo = await import("../server/geo.js");
+const CN_IP = "36.110.1.2", US_IP = "8.8.8.8";
+geo.setGeoData({ month: "2026-12", countries: ["CN"], ranges: [["36.96.0.0", "36.127.255.255", "CN"], ["2408:8000::", "2408:8fff:ffff:ffff:ffff:ffff:ffff:ffff", "CN"]] });
+
+async function req(method, p, body, { cookie, ip, lang, accept } = {}) {
+  const headers = { origin: base };
+  if (cookie) headers.cookie = cookie;
+  if (ip) headers["x-forwarded-for"] = ip; // 测试里模拟 FadeHost 反代传来的真实 IP（trust proxy 1）
+  if (lang) headers["x-client-lang"] = lang;
+  if (accept) headers["accept-language"] = accept;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const r = await fetch(base + p, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  return { status: r.status, json: await r.json().catch(() => ({})), cookie: cookiesFrom(r) };
+}
+const row = (id) => db.prepare("SELECT * FROM users WHERE id=?").get(id);
+
+test("IP 国家库：IPv4、IPv6、IPv4 映射地址和查不到的地址", () => {
+  assert.equal(geo.countryOf(CN_IP), "CN");
+  assert.equal(geo.countryOf("::ffff:" + CN_IP), "CN");
+  assert.equal(geo.countryOf("2408:8456::1"), "CN");
+  assert.equal(geo.countryOf(US_IP), "");
+  assert.equal(geo.countryOf("127.0.0.1"), "");
+  assert.equal(geo.countryOf("not-an-ip"), "");
+});
+
+test("浏览器语言记到账号上：X-Client-Lang 优先，其次 Accept-Language", async () => {
+  const u = await register("languser", "lang@example.com");
+  await req("GET", "/api/me", undefined, { cookie: u.cookie, lang: "en-US", accept: "zh-CN,zh;q=0.9" });
+  assert.equal(row(u.id).lang, "en");
+  await req("GET", "/api/me", undefined, { cookie: u.cookie, accept: "zh-TW,zh;q=0.9" });
+  assert.equal(row(u.id).lang, "zh");
+  await req("GET", "/api/me", undefined, { cookie: u.cookie, accept: "ja-JP" });
+  assert.equal(row(u.id).lang, "en");
+});
+
+test("中国大陆 IP 不能注册", async () => {
+  const r = await req("POST", "/api/register", { username: "cnreg", email: "cnreg@example.com", password: "password123" }, { ip: CN_IP });
+  assert.equal(r.status, 403);
+  assert.equal(db.prepare("SELECT 1 FROM users WHERE username='cnreg'").get(), undefined);
+});
+
+test("已登录用户从中国大陆访问：自动封禁，理由只写政策，可以申诉；解封后不再自动封禁", async () => {
+  const u = await register("cnuser", "cn@example.com");
+  assert.equal((await req("GET", "/api/me", undefined, { cookie: u.cookie, ip: US_IP })).json.user.username, "cnuser");
+
+  const hit = await req("GET", "/api/me", undefined, { cookie: u.cookie, ip: CN_IP, lang: "en" });
+  assert.equal(hit.json.user, null);
+  const r1 = row(u.id);
+  assert.equal(r1.banned, 1);
+  assert.equal(r1.ban_kind, "geo");
+  assert.equal(r1.ban_final, 0);
+  assert.equal(r1.lang, "en");
+  assert.doesNotMatch(r1.ban_reason + r1.ban_reason_en, /中国|China|IP/);
+  assert.match(db.prepare("SELECT reason FROM ban_events WHERE user_id=? ORDER BY id DESC").get(u.id).reason, /^auto:geo:CN/);
+  // 会话已失效，换回美国 IP 也一样
+  assert.equal((await req("GET", "/api/me", undefined, { cookie: u.cookie, ip: US_IP })).json.user, null);
+
+  // 登录看到封禁页：带政策链接，可以申诉（在中国大陆也可以）
+  const login = await req("POST", "/api/login", { identifier: "cnuser", password: "password123" }, { ip: CN_IP });
+  assert.equal(login.status, 403);
+  assert.equal(login.json.appeal, true);
+  assert.equal(login.json.policyUrl, "/policy#regions");
+  const ap = await req("POST", "/api/appeal", { reason: "我在美国，只是网络线路经过国内。" }, { cookie: login.cookie, ip: CN_IP });
+  assert.equal(ap.status, 201);
+
+  // 管理员解封后标记豁免：再从中国大陆 IP 访问也不会被自动封禁
+  await api("POST", `/api/admin/users/${u.id}/ban`, { banned: false, sendEmail: true }, adminCookie);
+  assert.equal(row(u.id).geo_exempt, 1);
+  assert.equal(row(u.id).ban_kind, "");
+  const again = await req("POST", "/api/login", { identifier: "cnuser", password: "password123" }, { ip: CN_IP });
+  assert.equal(again.status, 200);
+  assert.equal(row(u.id).banned, 0);
+});
+
+test("密码正确时才自动封禁；管理员从中国大陆登录不受影响", async () => {
+  const u = await register("cnlogin", "cnlogin@example.com");
+  const bad = await req("POST", "/api/login", { identifier: "cnlogin", password: "wrongpass1" }, { ip: CN_IP });
+  assert.equal(bad.status, 401);
+  assert.equal(row(u.id).banned, 0);
+  const ok = await req("POST", "/api/login", { identifier: "cnlogin", password: "password123" }, { ip: CN_IP });
+  assert.equal(ok.status, 403);
+  assert.equal(row(u.id).ban_kind, "geo");
+
+  const admin = await req("GET", "/api/me", undefined, { cookie: adminCookie, ip: CN_IP });
+  assert.equal(admin.json.user.role, "admin");
+  assert.equal(db.prepare("SELECT banned FROM users WHERE email='admin@example.com'").get().banned, 0);
+});
+
+test("开了两步验证的账号：过了验证码才会被地区封禁", async () => {
+  const u = await register("cn2fa", "cn2fa@example.com");
+  const secret = generateSecret();
+  db.prepare("UPDATE users SET totp_secret=? WHERE id=?").run(secret, u.id);
+  const step1 = await req("POST", "/api/login", { identifier: "cn2fa", password: "password123" }, { ip: CN_IP });
+  assert.equal(step1.json.mfa, "totp");
+  assert.equal(row(u.id).banned, 0);
+  const step2 = await req("POST", "/api/login/2fa", { code: await totpGenerate({ secret }) }, { cookie: step1.cookie, ip: CN_IP });
+  assert.equal(step2.status, 403);
+  assert.equal(row(u.id).ban_kind, "geo");
+});
+
+test("GEO_BAN_COUNTRIES 为空时关闭地区封禁；管理员可以自检拿到的 IP 和国家", async () => {
+  const u = await register("cnoff", "cnoff@example.com");
+  process.env.GEO_BAN_COUNTRIES = "";
+  try {
+    const r = await req("GET", "/api/me", undefined, { cookie: u.cookie, ip: CN_IP });
+    assert.equal(r.json.user.username, "cnoff");
+  } finally { delete process.env.GEO_BAN_COUNTRIES; }
+  const g = await req("GET", "/api/admin/geo", undefined, { cookie: adminCookie, ip: CN_IP });
+  assert.equal(g.json.ip, CN_IP);
+  assert.equal(g.json.country, "CN");
+  assert.equal(g.json.db.ready, true);
+});
+
+test("政策页可以打开", async () => {
+  const r = await fetch(`${base}/policy`);
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /支持的国家和地区政策/);
 });

@@ -145,7 +145,7 @@
             el("button", { class: "btn btn-sm btn-block", type: "button", onclick: function () {
               GS.dialog({ title: "解封 " + t.author.username, icon: "check", confirm: "解封",
                 text: "解封后用户可以立即登录，这个申诉会标记为已解决。",
-                fields: [{ name: "sendEmail", label: "发送解封邮件（中英双语）", type: "checkbox", value: true }] })
+                fields: [{ name: "sendEmail", label: "发送解封邮件（按用户语言发中文或英文）", type: "checkbox", value: true }] })
                 .then(function (r) {
                   if (!r) return;
                   return GS.api("POST", "/api/admin/users/" + d.ban.userId + "/ban", { banned: false, sendEmail: !!r.sendEmail })

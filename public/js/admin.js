@@ -6,11 +6,12 @@
   var tabs = Array.prototype.slice.call(document.querySelectorAll("[role=tab]"));
   var views = {};
 
+  // 预设同时填中文和英文理由；封禁邮件按用户浏览器语言只发一种
   var BAN_PRESETS = [
-    { label: "首次封禁", set: { final: false }, value: "针对您账户相关可疑信号的内部调查表明，您违反了我们的使用政策。因此，我们已撤销您对 GoutouStdio Games 的访问权限。\n\n如需对我们的决定提出申诉，请使用此账户登录 goutoustdio.top/gnoth，您将被引导至申诉页面。" },
-    { label: "最终决定", set: { final: true }, value: "经过仔细审核，我们决定不恢复您对 GoutouStdio Games 的访问权限。\n\n此决定为最终决定，因此您无法再次申请审核。支持团队无法审核申诉，也无法提供有关此决定的更多信息。\n\n账户处于冻结状态时，通过 Gnoth 购买的游戏不会自动退款。GoutouStdio Games 无法取消这类购买。Gnoth 的标准退款窗口为购买后 14 天内，且游玩时间不超过 2 小时。要申请退款，请登录 goutoustdio.top/gnoth，进入“购买记录”，找到 GoutouStdio Games，然后选择“申请退款”。如果购买记录中没有 GoutouStdio Games，则无需操作。此游戏尚未发行。" },
-    { label: "Final decision (EN)", set: { final: true }, value: "We have reviewed your appeal and determined that we will not restore your access to GoutouStdio Games.\n\nThis decision is final. You will not be able to request another review. Our support team cannot review appeals or provide further information about this decision.\n\nWhile your account is suspended, purchases made through Gnoth are not automatically refunded. GoutouStdio Games cannot cancel these purchases. Gnoth's standard refund window is 14 days from purchase, provided playtime does not exceed 2 hours. To request a refund, sign in to goutoustdio.top/gnoth, open \"Purchase History,\" find GoutouStdio Games, and select \"Request a Refund.\" If GoutouStdio Games does not appear in your purchase history, no action is required. The game has not been released." },
+    { label: "首次封禁", set: { final: false, reasonEn: "An internal investigation of suspicious signals associated with your account indicates that you have violated our Usage Policy. As a result, we have revoked your access to GoutouStdio Games.\n\nTo appeal our decision, sign in to goutoustdio.top/gnoth with this account and you will be guided to the appeal page." }, value: "针对您账户相关可疑信号的内部调查表明，您违反了我们的使用政策。因此，我们已撤销您对 GoutouStdio Games 的访问权限。\n\n如需对我们的决定提出申诉，请使用此账户登录 goutoustdio.top/gnoth，您将被引导至申诉页面。" },
+    { label: "最终决定", set: { final: true, reasonEn: "We have reviewed your appeal and determined that we will not restore your access to GoutouStdio Games.\n\nThis decision is final. You will not be able to request another review. Our support team cannot review appeals or provide further information about this decision.\n\nWhile your account is suspended, purchases made through Gnoth are not automatically refunded. GoutouStdio Games cannot cancel these purchases. Gnoth's standard refund window is 14 days from purchase, provided playtime does not exceed 2 hours. To request a refund, sign in to goutoustdio.top/gnoth, open \"Purchase History,\" find GoutouStdio Games, and select \"Request a Refund.\" If GoutouStdio Games does not appear in your purchase history, no action is required. The game has not been released." }, value: "经过仔细审核，我们决定不恢复您对 GoutouStdio Games 的访问权限。\n\n此决定为最终决定，因此您无法再次申请审核。支持团队无法审核申诉，也无法提供有关此决定的更多信息。\n\n账户处于冻结状态时，通过 Gnoth 购买的游戏不会自动退款。GoutouStdio Games 无法取消这类购买。Gnoth 的标准退款窗口为购买后 14 天内，且游玩时间不超过 2 小时。要申请退款，请登录 goutoustdio.top/gnoth，进入“购买记录”，找到 GoutouStdio Games，然后选择“申请退款”。如果购买记录中没有 GoutouStdio Games，则无需操作。此游戏尚未发行。" },
   ];
+
 
   function banDialog(u, done) {
     GS.dialog({
@@ -19,6 +20,7 @@
       presets: BAN_PRESETS,
       fields: [
         { name: "reason", label: "封禁理由（支持多段）", type: "textarea", rows: 9, placeholder: "写清楚违反了哪条规则，以及为什么。" },
+        { name: "reasonEn", label: "英文理由（选填，英文用户收到的邮件用这段）", type: "textarea", rows: 6, required: false, placeholder: "Leave empty to use a generic English notice." },
         { name: "final", label: "最终决定：不恢复、不再审核申诉", type: "checkbox" },
         { name: "appealUrl", label: "站外申诉渠道（可选）", type: "text", required: false, value: "", note: "一般留空：用户用被封禁的账号登录后，会在封禁页直接提交申诉。只有要用站外渠道时才填 http(s) 链接。" },
         { name: "sendEmail", label: "同时发送邮件通知", type: "checkbox", value: true },
@@ -26,7 +28,7 @@
     }).then(function (r) {
       if (!r) return;
       return GS.api("POST", "/api/admin/users/" + u.id + "/ban", {
-        banned: true, reason: r.reason, final: !!r.final, appealUrl: r.appealUrl, sendEmail: !!r.sendEmail,
+        banned: true, reason: r.reason, reasonEn: r.reasonEn, final: !!r.final, appealUrl: r.appealUrl, sendEmail: !!r.sendEmail,
       }).then(function (d) { GS.toast("已封禁" + (d.ref ? " · " + d.ref : "")); done(); });
     }).catch(fail);
   }
@@ -35,7 +37,7 @@
     GS.dialog({
       title: "解封 " + u.username, icon: "check", confirm: "解封",
       text: "解封后该用户可以立即登录，还没处理完的申诉工单会标记为已解决。",
-      fields: [{ name: "sendEmail", label: "发送解封邮件（中英双语）", type: "checkbox", value: true }],
+      fields: [{ name: "sendEmail", label: "发送解封邮件（按用户语言发中文或英文）", type: "checkbox", value: true }],
     }).then(function (r) {
       if (!r) return;
       return GS.api("POST", "/api/admin/users/" + u.id + "/ban", { banned: false, sendEmail: !!r.sendEmail })
@@ -97,7 +99,7 @@
           var flags = el("div", { class: "row" },
             u.examNo ? label("考号 " + u.examNo, "accent") : null,
             u.role === "admin" ? label("管理员", "accent") : null,
-            u.banned ? label("已封禁", "danger") : null,
+            u.banned ? label(u.banKind === "geo" ? "地区封禁" : "已封禁", "danger") : null,
             u.emailVerified ? null : label("未验证", "attention"),
             u.twoFactor ? label("2FA", "success") : null);
           var act = u.role === "admin" ? el("span", { class: "muted small", text: "—" }) : u.banned

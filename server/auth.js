@@ -37,7 +37,7 @@ export function destroyUserSessions(userId, exceptToken) {
 }
 export function sessionUser(token) {
   if (!token) return null;
-  const row = db.prepare(`SELECT u.id, u.username, u.email, u.role, u.email_verified, u.display_name, u.bio, u.created_at, u.banned, u.totp_secret, s.expires_at, s.last_seen, s.sudo_until, s.id AS sid
+  const row = db.prepare(`SELECT u.id, u.username, u.email, u.role, u.email_verified, u.display_name, u.bio, u.created_at, u.banned, u.totp_secret, u.lang, u.geo_exempt, s.expires_at, s.last_seen, s.sudo_until, s.id AS sid
     FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?`).get(sha(token));
   if (!row) return null;
   if (row.expires_at < Date.now() || row.banned) { destroySession(token); return null; }

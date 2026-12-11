@@ -9,7 +9,8 @@ import {
 } from "@simplewebauthn/server";
 import { db } from "../db.js";
 import * as A from "../auth.js";
-import { str, authLimit, need, needSudo, base, getUser, pubUser, syncAdmin, securityNotice, banResponse } from "../util.js";
+import { str, authLimit, need, needSudo, base, getUser, pubUser, syncAdmin, securityNotice } from "../util.js";
+import { bannedAfterAuth } from "./auth.js";
 
 const r = Router();
 const RP_NAME = "GoutouStdio";
@@ -148,7 +149,7 @@ r.post("/passkey/login", authLimit, async (req, res) => {
   } catch (err) { return res.status(401).json({ error: "验证失败：" + err.message }); }
   if (!v.verified) return res.status(401).json({ error: "验证失败" });
   const u = getUser(pk.user_id);
-  if (u.banned) return banResponse(res, u);
+  if (bannedAfterAuth(req, res, u)) return;
   db.prepare("UPDATE passkeys SET counter=?, last_used=? WHERE id=?").run(v.authenticationInfo.newCounter, Date.now(), pk.id);
   syncAdmin(u.id);
   A.setCookie(res, A.createSession(u.id, req));

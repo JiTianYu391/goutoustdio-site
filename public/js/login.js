@@ -14,75 +14,150 @@
   function ok(msg) { GS.flash(flashBox, msg, "success"); }
   function data(form) { var d = {}; new FormData(form).forEach(function (v, k) { d[k] = v; }); return d; }
 
-  /* 封禁页：参照 Anthropic 的最终决定页面 */
+  /* 封禁页：参照 Anthropic 受限账户页的流程——先是封禁说明和操作按钮，点“提交申诉”进入单独的申诉表单，
+     提交后显示“已收到申诉”，之后再登录看到的是申诉进度 */
+  var FACTORS = [
+    ["travel", "最近出差或在国外使用"],
+    ["vpn", "使用了 VPN、代理或加速器"],
+    ["shared", "和别人共用电脑、网络或账号"],
+    ["tools", "用了脚本、外挂检测误报的软件或第三方工具"],
+    ["payment", "最近的付款或退款有异常"],
+  ];
+  var fmt = function (t) { return new Date(t).toLocaleString("zh-CN", { hour12: false }); };
+
   function showBan(d) {
     var paras = String(d.reason || "").trim().split(/\r?\n\r?\n/).filter(Boolean);
     if (!paras.length) paras = [d.final ? "经过仔细审核，我们决定不恢复您对 GoutouStdio Games 的访问权限。" : "您的账号已被暂停使用。"];
     var appeal = String(d.appealUrl || "").trim();
     var external = /^https?:\/\//.test(appeal);
+    var state = { info: null };
     document.body.classList.add("ban-page");
     shell.classList.add("is-ban");
-    shell.replaceChildren(el("div", { class: "ban-notice" },
-      el("a", { class: "ban-brand", href: "/", text: "GoutouStdio" }),
-      el("div", { class: "ban-lock", "aria-hidden": "true" }, icon("lock")),
-      el("h1", { class: "auth-title", text: d.final ? "我们已作出最终决定" : "您的账户已被封禁" }),
-      el("div", { class: "ban-body" }, paras.map(function (p) { return el("p", { text: p }); })),
-      d.ref ? el("p", { class: "ban-ref", text: "参考编号：" + d.ref }) : null,
-      !d.final && d.appeal ? appealPanel() : null,
-      // 管理员另外指定了站外申诉渠道；没有申诉会话时（旧版服务器）退回到链接
-      !d.final && (external || (!d.appeal && appeal)) ? el("p", { class: "ban-actions" }, el("a", { class: "btn" + (d.appeal ? " btn-ghost" : ""), href: appeal, text: d.appeal ? "其他申诉渠道" : "提交申诉" })) : null,
-      el("p", { class: "ban-back" }, el("a", { href: "/", text: "返回首页" })),
-      el("p", { class: "ban-credit", text: "字体：Anthropic Serif / Sans / Mono，© 2025–2026 Anthropic PBC。仅本地预览使用。" })
-    ));
-  }
+    var page = el("div", { class: "ban-notice" });
+    shell.replaceChildren(page);
 
-  /* 申诉：被封禁的账号没有登录会话，靠登录时拿到的申诉会话直接在封禁页提交和跟进 */
-  function appealPanel() {
-    var box = el("section", { class: "ban-appeal", "aria-labelledby": "appeal-title" },
-      el("h2", { id: "appeal-title", text: "提交申诉" }), el("p", { class: "ban-note", text: "正在加载…" }));
-    function render(a) {
-      var latest = a.appeals[0];
-      var open = latest && (latest.status === "open" || latest.status === "in_progress");
-      var nodes = [el("h2", { id: "appeal-title", text: latest ? "你的申诉" : "提交申诉" })];
-      if (!latest) nodes.push(el("p", { class: "ban-note", text: "如果你认为这是误判，请在下面说明情况。我们审核后会发邮件到 " + a.user.email + "。" }));
-      if (latest) {
-        nodes.push(el("p", { class: "ban-appeal-status" }, el("span", { class: "ban-pill is-" + latest.status, text: latest.statusText }),
-          el("span", { text: " 于 " + new Date(latest.createdAt).toLocaleString("zh-CN", { hour12: false }) + " 提交" })));
-        nodes.push(el("ol", { class: "ban-thread" }, latest.messages.map(function (m) {
-          return el("li", { class: m.staff ? "is-staff" : "" },
-            el("div", { class: "ban-thread-head", text: (m.staff ? "GoutouStdio 团队" : "你") + " · " + new Date(m.createdAt).toLocaleString("zh-CN", { hour12: false }) }),
-            el("div", { class: "ban-thread-body", text: m.body }));
-        })));
-      }
-      if (!latest || open || a.canCreate) {
-        var reply = latest && open;
-        var ta = el("textarea", { name: "body", rows: reply ? "4" : "7", required: true, minlength: reply ? "1" : "10", maxlength: "8000",
-          placeholder: reply ? "补充说明…" : "说明你认为封禁有误的原因，以及任何能帮助我们核实的信息。请不要填写密码。", "aria-label": reply ? "补充说明" : "申诉说明" });
-        var msg = el("div", { class: "ban-appeal-msg", role: "status" });
-        var form = el("form", { class: "ban-appeal-form" }, ta, msg,
-          el("p", { class: "ban-actions" }, el("button", { class: "btn", type: "submit", text: reply ? "发送补充说明" : (latest ? "重新提交申诉" : "提交申诉") })));
-        form.addEventListener("submit", function (e) {
-          e.preventDefault();
-          if (!form.checkValidity()) { ta.focus(); msg.textContent = reply ? "请填写内容" : "申诉说明至少 10 个字"; return; }
-          var done = GS.busy(form.querySelector("[type=submit]"), "提交中…");
-          GS.api("POST", reply ? "/api/appeal/" + latest.id + "/messages" : "/api/appeal", { body: ta.value })
-            .then(load).catch(function (err) {
-              msg.textContent = err.message; done();
-              if (err.data && err.data.restart) setTimeout(function () { location.reload(); }, 1500);
-            });
-        });
-        nodes.push(form);
-      }
-      box.replaceChildren.apply(box, nodes);
+    function frame(nodes) {
+      page.replaceChildren.apply(page, [el("a", { class: "ban-brand", href: "/", text: "GoutouStdio" })].concat(nodes, [
+        el("p", { class: "ban-credit", text: "字体：Anthropic Serif / Sans / Mono，© 2025–2026 Anthropic PBC。仅本地预览使用。" })]));
+      window.scrollTo(0, 0);
     }
-    function load() {
-      return GS.api("GET", "/api/appeal").then(render).catch(function (err) {
-        box.replaceChildren(el("h2", { id: "appeal-title", text: "提交申诉" }), el("p", { class: "ban-note", text: err.message }),
-          err.data && err.data.restart ? el("p", { class: "ban-actions" }, el("a", { class: "btn", href: location.pathname + location.search, text: "重新登录" })) : null);
+    function leave() {
+      if (d.appeal) GS.api("POST", "/api/appeal/logout").catch(function () {});
+      location.href = "/";
+    }
+    function latest() { return state.info && state.info.appeals[0]; }
+    function isOpen(a) { return a && (a.status === "open" || a.status === "in_progress"); }
+
+    /* 第一屏：封禁说明 + 操作 */
+    function notice() {
+      var a = latest(), canAppeal = !d.final && d.appeal;
+      var actions = el("div", { class: "ban-actions-row" });
+      if (canAppeal && a) actions.append(el("button", { class: "btn", type: "button", text: "查看申诉进度", onclick: status }));
+      if (canAppeal && (!a || (!isOpen(a) && state.info.canCreate))) actions.append(el("button", { class: "btn" + (a ? " btn-ghost" : ""), type: "button", text: a ? "重新提交申诉" : "提交申诉", onclick: form }));
+      if (!d.final && (external || (!d.appeal && appeal))) actions.append(el("a", { class: "btn btn-ghost", href: appeal, text: d.appeal ? "其他申诉渠道" : "提交申诉" }));
+      actions.append(el("button", { class: "btn btn-ghost", type: "button", text: "退出", onclick: leave }));
+      frame([
+        el("div", { class: "ban-lock", "aria-hidden": "true" }, icon("lock")),
+        el("h1", { class: "auth-title", text: d.final ? "我们已作出最终决定" : "您的账户已被封禁" }),
+        el("div", { class: "ban-body" }, paras.map(function (p) { return el("p", { text: p }); })),
+        d.policyUrl ? el("p", { class: "ban-policy" }, el("a", { href: d.policyUrl, target: "_blank", rel: "noopener", text: "查看《" + (d.policyText || "相关政策") + "》" })) : null,
+        canAppeal && a ? el("div", { class: "ban-status-card" },
+          el("span", { class: "ban-pill is-" + a.status, text: a.statusText }),
+          el("span", { text: "你在 " + fmt(a.createdAt) + " 提交了申诉" + (a.messages.some(function (m) { return m.staff; }) ? "，我们已回复" : "") })) : null,
+        canAppeal && !a ? el("p", { class: "ban-note", text: "如果你认为这是误判，可以申请重新审核。我们的团队会人工复查，结果通过邮件通知你。" }) : null,
+        actions,
+        d.ref ? el("p", { class: "ban-ref", text: "参考编号：" + d.ref }) : null,
+      ]);
+    }
+
+    /* 第二屏：申诉表单 */
+    function form() {
+      var why = el("textarea", { id: "ap-why", rows: "6", required: true, minlength: "10", maxlength: "4000",
+        placeholder: "请具体说明。比如你当时在做什么、在哪里登录、有没有可能被误判的地方。" });
+      var usage = el("textarea", { id: "ap-usage", rows: "3", maxlength: "2000", placeholder: "例如：玩 Gnoth 上的游戏、参加内部考试、下载 SpaceOS 镜像…" });
+      var boxes = FACTORS.map(function (f) {
+        return el("label", { class: "ban-check" }, el("input", { type: "checkbox", value: f[0] }), el("span", { text: f[1] }));
       });
+      var msg = el("div", { class: "ban-appeal-msg", role: "alert" });
+      var submit = el("button", { class: "btn", type: "submit", text: "提交申诉" });
+      var f = el("form", { class: "ban-form", novalidate: true },
+        el("div", { class: "ban-field" }, el("label", { text: "账号" }),
+          el("div", { class: "ban-readonly", text: state.info.user.username + " · " + state.info.user.email })),
+        el("div", { class: "ban-field" }, el("label", { for: "ap-why", text: "你为什么认为封禁有误？" }), why),
+        el("div", { class: "ban-field" }, el("label", { for: "ap-usage" }, "你平时主要用 GoutouStdio 做什么？", el("span", { class: "ban-optional", text: "选填" })), usage),
+        el("fieldset", { class: "ban-field" }, el("legend", null, "有没有以下情况？", el("span", { class: "ban-optional", text: "可多选" })),
+          el("div", { class: "ban-checks" }, boxes)),
+        el("p", { class: "ban-hint", text: "请不要填写密码、验证码或证件号码。同一次封禁只能提交一次申诉，请尽量一次写清楚。" }),
+        msg,
+        el("div", { class: "ban-actions-row" }, submit, el("button", { class: "btn btn-ghost", type: "button", text: "返回", onclick: notice })));
+      f.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (why.value.trim().length < 10) { msg.textContent = "请至少用 10 个字说明理由。"; why.focus(); return; }
+        var done = GS.busy(submit, "提交中…");
+        GS.api("POST", "/api/appeal", {
+          reason: why.value, usage: usage.value,
+          factors: boxes.map(function (b) { return b.firstChild; }).filter(function (i) { return i.checked; }).map(function (i) { return i.value; }),
+        }).then(function () { return load(); }).then(received).catch(function (err) {
+          msg.textContent = err.message; done();
+          if (err.data && err.data.restart) setTimeout(function () { location.reload(); }, 1500);
+        });
+      });
+      frame([
+        el("p", { class: "ban-eyebrow", text: "申诉" }),
+        el("h1", { class: "auth-title", text: "申请重新审核" }),
+        el("p", { class: "ban-note", text: "请告诉我们你认为封禁有误的原因。说明越具体，我们核实得越快。" }),
+        f,
+        d.ref ? el("p", { class: "ban-ref", text: "参考编号：" + d.ref }) : null,
+      ]);
+      why.focus();
     }
-    load();
-    return box;
+
+    /* 提交成功 */
+    function received() {
+      frame([
+        el("div", { class: "ban-lock ban-ok", "aria-hidden": "true" }, icon("check")),
+        el("h1", { class: "auth-title", text: "我们已收到你的申诉" }),
+        el("div", { class: "ban-body" },
+          el("p", { text: "我们的团队会人工复查这次封禁，结果会发到 " + state.info.user.email + "。" }),
+          el("p", { text: "审核期间不需要重复提交。你可以随时用这个账号登录查看进度。" })),
+        el("div", { class: "ban-actions-row" }, el("button", { class: "btn", type: "button", text: "查看申诉进度", onclick: status }),
+          el("button", { class: "btn btn-ghost", type: "button", text: "退出", onclick: leave })),
+        d.ref ? el("p", { class: "ban-ref", text: "参考编号：" + d.ref }) : null,
+      ]);
+    }
+
+    /* 申诉进度：表单式的状态页（不是对话）。提交一次，之后只看进度和结果，结果同时发邮件 */
+    function status() {
+      var a = latest(), open = isOpen(a);
+      var mine = a.messages.filter(function (m) { return !m.staff; });
+      var decision = a.messages.filter(function (m) { return m.staff; }).pop();
+      var step = function (stateCls, title, sub) {
+        return el("li", { class: "ban-step " + stateCls }, el("span", { class: "ban-step-dot", "aria-hidden": "true" }),
+          el("div", null, el("div", { class: "ban-step-title", text: title }), sub ? el("div", { class: "ban-step-sub", text: sub }) : null));
+      };
+      frame([
+        el("p", { class: "ban-eyebrow", text: "申诉" }),
+        el("h1", { class: "auth-title", text: open ? "我们正在审核你的申诉" : "你的申诉已有结果" }),
+        el("ol", { class: "ban-steps" },
+          step("is-done", "已提交申诉", fmt(a.createdAt)),
+          step(open ? "is-current" : "is-done", "人工审核", open ? "通常需要几个工作日，期间不需要重复提交" : null),
+          step(open ? "" : "is-done", "通知结果", open ? "结果会发到 " + state.info.user.email : "已发送到 " + state.info.user.email)),
+        decision ? el("section", { class: "ban-result" }, el("h2", { text: open ? "我们的回复" : "审核结果" }), el("p", { text: decision.body })) : null,
+        mine.length ? el("details", { class: "ban-submitted" }, el("summary", { text: "你提交的内容" }),
+          mine.map(function (m) { return el("div", { class: "ban-submitted-body" }, el("div", { class: "ban-submitted-time", text: fmt(m.createdAt) }), el("p", { text: m.body })); })) : null,
+        el("div", { class: "ban-actions-row" }, el("button", { class: "btn btn-ghost", type: "button", text: "返回", onclick: notice })),
+        d.ref ? el("p", { class: "ban-ref", text: "参考编号：" + d.ref }) : null,
+      ]);
+    }
+
+    function load() {
+      return GS.api("GET", "/api/appeal").then(function (info) { state.info = info; });
+    }
+
+    if (!d.final && d.appeal) {
+      frame([el("p", { class: "ban-note", text: "正在加载…" })]);
+      load().then(notice).catch(function () { d.appeal = false; notice(); });
+    } else notice();
   }
 
   function submit(form, fn) {

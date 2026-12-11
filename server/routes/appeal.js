@@ -8,6 +8,10 @@ import { STATUSES } from "./tickets.js";
 
 const r = Router();
 const COOKIE_PATH = { path: "/api/appeal" };
+export const FACTORS = {
+  travel: "最近出差或在国外使用", vpn: "使用了 VPN、代理或加速器", shared: "和别人共用电脑、网络或账号",
+  tools: "用了脚本、外挂检测误报的软件或第三方工具", payment: "最近的付款或退款有异常",
+};
 
 r.use("/appeal", (req, res, next) => {
   req.appealUser = A.appealUser(req.cookies?.[A.APPEAL_COOKIE]);
@@ -37,8 +41,17 @@ r.get("/appeal", (req, res) => {
 
 r.post("/appeal", postLimit, (req, res) => {
   const u = req.appealUser;
-  const body = str(req.body.body).trim();
-  if (body.length < 10 || body.length > 8000) return res.status(400).json({ error: "申诉说明需为 10–8000 字" });
+  // 申诉表单：理由（必填）、平时用途（选填）、可能导致误判的情况（多选）；旧客户端只传 body
+  const reason = str(req.body.reason || req.body.body).trim();
+  const usage = str(req.body.usage).trim();
+  const factors = Array.isArray(req.body.factors) ? [...new Set(req.body.factors.filter((f) => FACTORS[f]))] : [];
+  if (reason.length < 10 || reason.length > 4000) return res.status(400).json({ error: "申诉理由需为 10–4000 字" });
+  if (usage.length > 2000) return res.status(400).json({ error: "用途说明不能超过 2000 字" });
+  const body = [
+    `【申诉理由】\n${reason}`,
+    usage ? `【平时用途】\n${usage}` : "",
+    factors.length ? `【可能导致误判的情况】\n${factors.map((f) => "· " + FACTORS[f]).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
   const existing = openAppeal(u.id);
   if (existing) return res.status(409).json({ error: "你已有一个正在处理的申诉，可以在下面补充说明", id: existing.id });
   const now = Date.now();
@@ -51,20 +64,7 @@ r.post("/appeal", postLimit, (req, res) => {
   res.status(201).json({ id });
 });
 
-r.post("/appeal/:id/messages", postLimit, (req, res) => {
-  const u = req.appealUser;
-  const t = db.prepare("SELECT * FROM tickets WHERE id=? AND user_id=? AND category='appeal'").get(Number(req.params.id), u.id);
-  if (!t) return res.status(404).json({ error: "申诉不存在" });
-  if (t.status === "closed") return res.status(400).json({ error: "这个申诉已关闭" });
-  const body = str(req.body.body).trim();
-  if (body.length < 1 || body.length > 8000) return res.status(400).json({ error: "内容需为 1–8000 字" });
-  const now = Date.now();
-  db.prepare("INSERT INTO ticket_messages (ticket_id,user_id,body,staff,created_at) VALUES (?,?,?,?,?)").run(t.id, u.id, body, 0, now);
-  db.prepare("UPDATE tickets SET updated_at=?, status=? WHERE id=?").run(now, t.status === "resolved" ? "open" : t.status, t.id);
-  if (process.env.ADMIN_EMAIL) mailLater(sendNotice(process.env.ADMIN_EMAIL, `[工单 #${t.id}] 申诉补充：${t.title}`,
-    [body.slice(0, 1500)], { link: `${base(req)}/support/${t.id}`, linkText: "查看申诉" }));
-  res.status(201).json({ ok: true });
-});
+// 申诉是表单：每次封禁提交一次，之后只看进度和结果，不做对话式的补充回复
 
 r.post("/appeal/logout", (req, res) => {
   A.destroyAppealSessions(req.appealUser.id);

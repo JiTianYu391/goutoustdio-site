@@ -1808,3 +1808,9 @@ html.has-toc { scroll-padding-top: calc(var(--pg-header-h) + 3.5rem); }
   body::after, .hero::before, .hero::after { display: none; }
   .section { padding-block: var(--pg-space-5); }
 }
+
+/* 政策页 /policy */
+.policy-switch { margin-top: var(--pg-space-4); }
+.policy-switch .link-btn { background: none; border: 0; padding: 0; color: var(--pg-fg-2); font: inherit; font-size: .9375rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.policy-switch .link-btn:hover { color: var(--pg-fg-1); }
+.policy-credit { color: var(--pg-fg-3); font-size: .875rem; }
